@@ -77,7 +77,7 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
   const cardHeading = el("div", "visits-card-settings-head"), cardMark = el("span", "visits-card-settings-mark", "✧");
   cardMark.setAttribute("aria-hidden", "true");
   const cardIntro = el("div"); cardIntro.append(el("h3", "", "把相见寄到聊天里"),
-    el("p", "muted", "相见结束后，将已确认的经过排成清晰长图，发到勾选会话。优先本地渲染，失败自动回退。"));
+    el("p", "muted", "相见结束后，把小剧场排成一张图，发到勾选会话。优先本地渲染，失败自动回退。"));
   cardHeading.append(cardMark, cardIntro);
   const cardToggleRow = el("label", "visits-card-toggle"), cardToggle = el("input"); cardToggle.type = "checkbox";
   cardToggle.setAttribute("aria-label", "自动发送相见长卡片");
@@ -237,14 +237,14 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
     state.draw = () => {
       panel.replaceChildren();
       const head = el("div", "visits-export-head"), copy = el("div", "visits-export-copy");
-      copy.append(el("strong", "", "把这次相见留下来"), el("p", "muted", "完整记录生成一张长图，在这里预览或下载。仅保存到本地，不发送到 QQ。"));
+      copy.append(el("strong", "", "把这次相见留下来"), el("p", "muted", "把小剧场生成一张图，在这里预览或下载。手动生成不会发送到 QQ。"));
       const generate = el("button", "ghost small visits-export-generate", state.phase === "pending" ? "正在生成…" : state.phase === "ready" ? "重新生成" : "生成卡片");
       generate.type = "button"; generate.disabled = state.phase === "pending"; generate.onclick = generateCard;
       head.append(copy, generate); panel.append(head);
       const status = el("p", "visits-export-status muted"); status.setAttribute("role", "status");
-      if (state.phase === "pending") status.textContent = "正在整理完整记录并生成高清卡片，可以继续查看记录。";
+      if (state.phase === "pending") status.textContent = "正在生成小剧场卡片。";
       else if (state.phase === "failed") {status.textContent = state.error; status.classList.add("is-error");}
-      else if (state.phase === "ready") status.textContent = "已生成完整长图 · 原始清晰度下载";
+      else if (state.phase === "ready") status.textContent = "已生成小剧场 · 原始清晰度下载";
       if (status.textContent) panel.append(status);
       if (state.phase !== "ready") return;
       const toolbar = el("div", "visits-export-toolbar");
@@ -264,7 +264,7 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
         const preview = el("div", "visits-export-preview" + (state.zoom ? " is-zoomed" : "")); preview.tabIndex = 0;
         preview.setAttribute("aria-label", "完整相见长卡片预览");
         const image = el("img", "visits-export-image"); image.src = state.pageData.data_url;
-        image.alt = "本次相见的完整长卡片";
+        image.alt = "本次相见的小剧场卡片";
         preview.append(image); panel.append(previewHead, preview);
       }
     };
@@ -639,6 +639,28 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
     }
     return brief;
   }
+  function theaterPreview(visit) {
+    if (!Array.isArray(visit.theater) || !visit.theater.length) return null;
+    const section = el("section", "visits-theater");
+    section.append(el("h4", "", "相见小剧场"));
+    const list = el("ol", "visits-transcript");
+    for (const entry of visit.theater) {
+      const voice = entry.type === "speech" && ["local", "remote"].includes(entry.side);
+      const row = el("li", `visits-moment ${voice ? "is-" + entry.side : "is-shared"}`);
+      const body = el("div", `visits-moment-body${voice ? "" : " visits-chronicle-body"}`);
+      if (voice) {
+        const head = el("div", "visits-log-head");
+        head.append(el("strong", "", entry.name || "来访者"));
+        body.append(head);
+      }
+      body.append(el("p", voice ? "visits-log-say" : entry.type === "result"
+        ? "visits-log-result" : "visits-log-chronicle", entry.text));
+      row.append(body);
+      list.append(row);
+    }
+    section.append(list);
+    return section;
+  }
   function visitCard(visit, live = false, diagnostic = false, expanded = false) {
     const card = el(live ? "div" : "details", "visits-visit");
     const unstarted = !live && Number(visit.ended_at) > 0 && Number(visit.outing?.started_at) > Number(visit.ended_at);
@@ -659,7 +681,8 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
         const copy = el("span", "visits-entry-copy"); copy.append(el("strong", "visits-entry-title", label));
         const firstSpeech = recordLogs(visit).filter(item => item.kind !== "invitation")
           .flatMap(recordParts).find(part => part.type === "speech");
-        const preview = visit.shared_activity?.summary || visit.shared_activity?.milestones?.at(-1)?.summary
+        const theaterLine = visit.theater?.find?.(entry => entry.type === "speech")?.text;
+        const preview = theaterLine || visit.shared_activity?.summary || visit.shared_activity?.milestones?.at(-1)?.summary
           || firstSpeech?.text || (unstarted ? onRoad ? "那时还在路上，约好的活动尚未开始。" : "约好的共同活动尚未开始。"
             : visit.arrived_at && visit.outing?.activity) || "";
         if (preview) copy.append(el("span", "visits-entry-preview", preview));
@@ -676,6 +699,8 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
     function populateBody() {
       if (bodyReady) return;
       bodyReady = true;
+      const theater = keepsake ? theaterPreview(visit) : null;
+      if (theater) body.append(theater);
       if (!live && ENDED.has(visit.status) && visit.id) body.append(cardExportPanel(visit));
       const contactNotes = [typeof visit.contact_error === "string" ? visit.contact_error.trim() : "", visit.model_wait?.reason].filter(Boolean);
       if (live && contactNotes.length) {
@@ -692,8 +717,8 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
       const sceneText = typeof scene === "string" ? scene : [scene?.place, scene?.activity].filter(value => typeof value === "string").join(" · ");
       const awaitingActivity = visit.arrived_at && visit.outing_version === 1 && !visit.outing?.place;
       if (awaitingActivity) body.append(el("p", "visits-scene", live ? "已经见面，接下来一起做什么还在商量。" : "那次见面还没有共同确认游玩安排。"));
-      else if (visit.arrived_at && (live || visit.outing?.place)) body.append(scenePanel(visit, live));
-      else if (sceneText) {
+      else if (!theater && visit.arrived_at && (live || visit.outing?.place)) body.append(scenePanel(visit, live));
+      else if (!theater && sceneText) {
         const description = el("p", visit.arrived_at ? "visits-scene" : "visits-scene-plan");
         if (live && !visit.arrived_at) description.append(el("span", "visits-scene-kicker", "约见打算 · "));
         description.append(document.createTextNode(sceneText)); body.append(description);
@@ -701,9 +726,10 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
       if (visit.reason && diagnostic) body.append(el("p", "muted", visit.reason));
       if (visit.arrived_at && !diagnostic) {
         const brief = sharedBrief(visit, live);
-        if (brief) body.append(brief);
+        if (brief && !theater) body.append(brief);
         const raw = el("details", "visits-full-transcript");
         raw.append(el("summary", "", "完整原话与经过"));
+        if (theater && !awaitingActivity && visit.outing?.place) raw.append(scenePanel(visit, false));
         transcript(visit, raw, false, live);
         const recordKey = `${getSession()}\n${visit.id || "preview"}`;
         raw.open = recordDrafts.get(recordKey)?.fullOpen === true;

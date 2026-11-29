@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from core.visit_card import build_visit_card_pages, render_visit_card_html
+from core.visit_card import build_visit_card_pages, render_visit_card_html, visit_theater_excerpt
 
 
 def visit(log=None, **extra):
@@ -100,6 +100,31 @@ def test_complete_transcript_and_route_stay_in_one_card_without_mutation():
     assert pages[0]["first"] and pages[0]["last"]
     html = render_visit_card_html(pages[0])
     assert "未完" not in html and "接着上一张" not in html and "page-number" not in html
+
+
+def test_theater_compacts_bookkeeping_and_preserves_public_dialogue_turning_point_and_ending():
+    source = visit([
+        {"seq": 1, "actor_id": "away:alice", "kind": "say", "text": "谁先眨眼，谁洗杯子。"},
+        {"seq": 2, "actor_id": "away:alice", "kind": "action_plan", "text": "准备按节奏睁眼。"},
+        {"seq": 3, "actor_id": "home:isla", "kind": "experience", "text": "自己的感受只留在完整记录。"},
+        {"seq": 4, "actor_id": "home:isla", "kind": "say", "text": "嗯，你数。"},
+        {"seq": 5, "actor_id": "home:isla", "kind": "event", "text": "炉边的定时器响了一声。"},
+        {"seq": 6, "actor_id": "home:isla", "kind": "result", "text": "杯子保持原样，胜负还没定。"},
+        {"seq": 7, "actor_id": "home:isla", "kind": "say", "text": "我刚才眨了一下。杯子给我吧。"},
+        {"seq": 8, "actor_id": "unknown", "kind": "say", "text": "无法确认是谁说的。"},
+        {"seq": 9, "actor_id": "home:isla", "kind": "result", "text": "艾拉洗完杯子，把它倒扣在水槽边。"},
+        {"seq": 10, "actor_id": "away:alice", "kind": "say", "text": "下次我们比谁先笑。"},
+    ], end_reason="下次我们比谁先笑。", outing={"place": "厨房", "activity": "比赛眨眼",
+        "route": [{"place": "厨房", "activity": "比赛眨眼"}]})
+    original = deepcopy(source)
+    page = build_visit_card_pages(source, compact=True)[0]
+    texts = [part["text"] for row in page["entries"] for part in row["parts"]]
+    assert page["theater"] and page["title"] == "厨房" and page["end_reason"] == ""
+    assert texts == [source["log"][index]["text"] for index in (0, 3, 4, 6, 8, 9)]
+    assert [row["text"] for row in visit_theater_excerpt(source)] == texts
+    assert "相见小剧场" in render_visit_card_html(page)
+    assert source == original
+    assert "准备按节奏睁眼。" in render_visit_card_html(build_visit_card_pages(source)[0])
 
 
 def test_oversized_legacy_paragraph_remains_whole_without_losing_characters():

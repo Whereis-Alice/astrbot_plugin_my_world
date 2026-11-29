@@ -9,6 +9,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import AsyncMock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(HERE)
@@ -3387,6 +3388,98 @@ class TestScheduleRunCommand(unittest.TestCase):
         finally:
             plugin.db.raw.close()
         self.assertTrue(any("没有找到" in line for line in output), output)
+
+
+class TestVisitTestCommand(unittest.IsolatedAsyncioTestCase):
+    ORIGIN = "qq_official:GroupMessage:QQ_GROUP_OPENID"
+    OWNER = "qq_official:FriendMessage:QQ_MEMBER_OPENID"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = load_plugin_module()
+
+    def setUp(self):
+        self.plugin = TestMainImport._plugin(self)
+        self.addCleanup(self.plugin.db.raw.close)
+        for session, kind in ((self.ORIGIN, "group"), (self.OWNER, "private")):
+            self.plugin.store.add_session(session, session_type=kind, platform="qq_official")
+        raw = self.plugin.store.raw_sessions()
+        raw["groups"] = [{"id": "home", "sessions": [self.ORIGIN, self.OWNER],
+                          "main_session": self.OWNER}]
+        self.plugin.store.save_sessions(raw)
+        self.plugin.engine.reload_config()
+        self.overview = {
+            "scope_enabled": True,
+            "peers": [{"id": "peer:one", "name": "Alice", "alias": "晴空 世界", "enabled": True},
+                      {"id": "peer:disabled", "name": "Other", "enabled": False}],
+        }
+        self.service = self.plugin.visits = types.SimpleNamespace(
+            config=types.SimpleNamespace(enabled=True),
+            overview=AsyncMock(return_value=self.overview),
+            invite=AsyncMock(return_value={"status": "inviting"}),
+        )
+        self.event = fake_astrbot._AstrMessageEvent()
+        self.event.unified_msg_origin = self.ORIGIN
+
+    async def command(self, text="/mw visit test"):
+        self.event.get_message_str = lambda: text
+        return "\n".join([chunk async for chunk in self.plugin.cmd_hw(self.event)])
+
+    async def test_unique_scoped_peer_uses_ordinary_visit_consent_path(self):
+        self.assertIn("已提交", await self.command())
+        self.service.overview.assert_awaited_once_with(self.OWNER)
+        self.service.invite.assert_awaited_once_with(
+            self.OWNER, "peer:one", direction="outgoing", manual=True, new_only=True,
+        )
+
+    async def test_choices_require_exact_name_or_id_with_unique_precedence(self):
+        self.overview["peers"].append({"id": "peer:two", "name": "ALICE", "alias": "peer:one"})
+        self.assertIn("多位", await self.command())
+        self.assertIn("多位", await self.command("/mw visit test alice"))
+        self.assertIn("没有这个", await self.command("/mw visit test peer:disabled"))
+        self.assertIn("没有这个", await self.command("/mw visit test Ali"))
+        self.service.invite.assert_not_awaited()
+        self.assertIn("已提交", await self.command("/mw visit test peer:one"))
+        self.service.invite.assert_awaited_with(
+            self.OWNER, "peer:one", direction="outgoing", manual=True, new_only=True,
+        )
+        self.assertIn("已提交", await self.command("/小世界 串门 测试 晴空  世界"))
+        self.service.invite.assert_awaited_with(
+            self.OWNER, "peer:one", direction="outgoing", manual=True, new_only=True,
+        )
+
+    async def test_non_admin_background_and_bot_identity_cannot_contact(self):
+        self.event.is_admin = lambda: False
+        self.assertIn("管理员", await self.command())
+        self.event.is_admin = lambda: True
+        self.plugin.in_self_initiated_call = lambda: True
+        self.assertIn("后台", await self.command())
+        self.plugin.in_self_initiated_call = lambda: False
+        self.event.get_sender_id = self.event.get_self_id
+        self.assertIn("自己的消息", await self.command())
+        self.service.overview.assert_not_awaited()
+        self.service.invite.assert_not_awaited()
+
+    async def test_unavailable_unparticipating_or_busy_life_cannot_contact(self):
+        self.plugin.engine.session_transport_available = lambda _session: False
+        self.assertIn("适配器", await self.command())
+        self.service.overview.assert_not_awaited()
+        self.plugin.engine.session_transport_available = lambda _session: True
+        self.overview["scope_enabled"] = False
+        self.assertIn("尚未参与", await self.command())
+        self.overview["scope_enabled"] = True
+        self.overview["active"] = {"id": "ongoing"}
+        self.assertIn("已有邀请", await self.command())
+        self.service.invite.assert_not_awaited()
+
+    async def test_late_scope_switch_cannot_reuse_an_earlier_directory(self):
+        async def move_scope(_scope):
+            self.event.unified_msg_origin = self.OWNER
+            return self.overview
+
+        self.service.overview.side_effect = move_scope
+        self.assertIn("已有变化", await self.command())
+        self.service.invite.assert_not_awaited()
 
 
 class TestTakeoverHookBridge(unittest.TestCase):

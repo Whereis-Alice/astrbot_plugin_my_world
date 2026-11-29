@@ -68,6 +68,24 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             acknowledged.update(visit["attention_wait"].get("ready_action_ids", []))
         return bool(set(ready) - set(acknowledged))
 
+    def _guest_cooperation(self, visit):
+        """Find a concrete guest proposal which the host has yet to consider."""
+        if visit["role"] != "host" or visit.get("next_actor") != visit["host_id"]:
+            return None
+        outing = visit.get("outing") or {}
+        shared = visit.get("shared_activity") or {}
+        if not outing or shared.get("stage") != outing["stage"]:
+            return None
+        seen = visit.get("guest_cooperation_seen", [])
+        rows = shared.get("action_steps", {}).get(visit["guest_id"], [])
+        return next((row for row in rows if row.get("status") == "awaiting_peer" and row["id"] not in seen), None)
+
+    def _guest_cooperation_at(self, visit):
+        row = self._guest_cooperation(visit)
+        if row is None:
+            return None
+        return max(visit["outing"]["started_at"], row["accepted_at"] + self.config.poll_seconds)
+
     def _activity_waiting(self, visit):
         if visit.get("local_experience_pending") or visit.get("remote_experience_pending"):
             return False
@@ -75,6 +93,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 and visit.get("next_at", 0) <= self._now()):
             return False  # A received new turn is an invitation to respond.
         if self._new_action_attention(visit):
+            return False
+        cooperation_at = self._guest_cooperation_at(visit)
+        if cooperation_at is not None and cooperation_at <= self._now():
             return False
         due = next_activity_due(visit, self._now())
         attention_at = self._attention_wait_at(visit)
@@ -156,8 +177,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             due = next_activity_due(visit, self._now())
             return min(attention_at, due) if due is not None else attention_at
         if activity_waiting(visit, self._now()):
-            due = next_activity_due(visit, self._now())
-            return min(outing.get("quiet_until", outing["until"]), due) if due is not None else outing.get("quiet_until", outing["until"])
+            earlier = [when for when in (next_activity_due(visit, self._now()),
+                                         self._guest_cooperation_at(visit)) if when is not None]
+            return min(outing.get("quiet_until", outing["until"]), *earlier) if earlier else outing.get("quiet_until", outing["until"])
         return self._now()
 
     async def _refresh_outing_budget_hold(self, visit_id):
@@ -641,13 +663,13 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         return result
 
     async def invite(self, scope: str, peer_id: str, reason: str = "", direction: str = "outgoing",
-                     automatic: bool = False, manual: bool = False) -> dict[str, Any]:
+                     automatic: bool = False, manual: bool = False, *, new_only: bool = False) -> dict[str, Any]:
         self._enabled()
         await self._load()
         if direction not in {"outgoing", "incoming"}:
             raise ValueError("请选择去做客或邀请来访")
         scope = self._canonical_life(scope)
-        if manual:
+        if manual and not new_only:
             queued = await self._manual_during_current_visit(scope, peer_id, reason, direction)
             if queued is not None:
                 if not queued.get("queued"):
@@ -675,6 +697,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             if not peer.get("enabled", True):
                 raise ValueError("这位友邻暂未开启联系")
             current = self.active(scope)
+            if new_only and (current or self._state.get("manual_invites", {}).get(scope)):
+                raise ValueError("这个生活已有邀请或串门，请等它结束后再测试")
             if current:
                 if not manual:
                     raise ValueError("她已经有邀请或串门，先等这次结束")
@@ -860,6 +884,11 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             self._append(visit, visit["host_id"], "activity", outing["activity"])
             visit["log"][-1]["at"] = outing["started_at"]
             visit["outing_logged_stage"] = outing["stage"]
+            event = (visit.get("scene") or {}).get("event")
+            if event and visit.get("event_stage") == "none":
+                self._append(visit, visit["host_id"], "event", event)
+                visit["log"][-1]["at"] = outing["started_at"]
+                visit["event_stage"] = "offered"
             changed = True
         return advance_activity(visit, self._now()) or changed
 
@@ -1389,6 +1418,15 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         visit.update(trial)
 
     def _commit_turn(self, visit, sender, result, now):
+        if sender == visit["host_id"] and outing_enabled(visit):
+            row = self._guest_cooperation(visit)
+            if row is not None:
+                # Give an independent response opportunity once. A private
+                # choice to wait does not join the action or invite another turn.
+                current = (visit["shared_activity"]["action_steps"].get(visit["guest_id"], []))
+                seen = set(visit.get("guest_cooperation_seen", []))
+                seen.add(row["id"])
+                visit["guest_cooperation_seen"] = [item["id"] for item in current if item["id"] in seen]
         self._append(visit, sender, "say", result["say"])
         self._append(visit, sender, "action_plan", result["action"] or (result.get("action_step") or {}).get("description", ""))
         visit["turns"][sender] += 1
@@ -1438,6 +1476,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         offer = activity_offer(visit, decision, now)
         if not offer:
             visit.pop("outing_offer", None)
+            if visit.get("outing"):
+                visit["outing_host_pause"] = decision.get("pause_minutes", 5)
             return False
         visit["outing_offer"] = offer
         visit["outing_host_action"] = decision.get("action", "")
@@ -1470,12 +1510,12 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             self._offer_activity(visit, result, now=now)
             public_choice = any(result.get(key) for key in (
                 "say", "action", "action_step", "action_control", "scene_update", "outcome"))
-            if (visit.get("outing") and not public_choice and not visit.get("outing_offer")
-                    and not request_turn and not visit.get("remote_experience_pending")):
+            if (not public_choice and not visit.get("outing_offer") and not request_turn
+                    and not visit.get("remote_experience_pending")):
                 # A private choice to remain here is not a fresh invitation for
                 # the friend to invent another line. Preserve our chosen next
                 # attention and the action clocks we actually observed.
-                outing = visit["outing"]
+                outing = visit.get("outing") or {}
                 limit = min(visit["expires_at"], outing["until"]) if outing.get("return_agreed") else visit["expires_at"]
                 until = min(limit, now + max(self.config.poll_seconds, result.get("pause_minutes", 5) * 60))
                 visit["next_actor"] = visit["host_id"]
@@ -1512,7 +1552,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 raise ValueError("访客的活动动作未能开始，保留原回合")
             visit["action_plans"] = {visit["host_id"]: visit.pop("outing_host_action", ""),
                                      visit["guest_id"]: result.get("action", "")}
-            if offer.get("event"):
+            if offer.get("event") and not offer.get("travel_seconds"):
                 self._append(visit, visit["host_id"], "event", offer["event"])
                 visit["event_stage"] = "offered"
             else:
@@ -1535,7 +1575,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         visit.pop("outing_host_ready_ids", None)
         visit["next_actor"] = visit["host_id"]
         # A declined plan gets breathing room; it is not an every-tick retry.
-        visit["next_at"] = now + 300
+        fresh_exchange = not offer and (result.get("say") or result.get("action"))
+        visit["next_at"] = now + (self.config.poll_seconds if fresh_exchange else 300)
 
     async def tick(self) -> None:
         if not self.config.enabled or self._closed or self.error or self._tick_lock.locked():

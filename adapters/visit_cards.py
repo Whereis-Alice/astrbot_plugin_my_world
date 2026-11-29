@@ -172,7 +172,7 @@ class VisitCardRenderer:
             raise
 
     async def render(self, scope: str, visit: dict, *, timezone: str) -> list[str]:
-        pages = build_visit_card_pages(visit, timezone=timezone)
+        pages = build_visit_card_pages(visit, timezone=timezone, compact=True)
         if not pages:
             return []
         if len(pages) != 1:

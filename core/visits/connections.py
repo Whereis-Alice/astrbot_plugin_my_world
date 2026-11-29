@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from collections import OrderedDict
 from typing import Any
 
 import aiohttp
 
+from ..visit_card import visit_theater_excerpt
 from .config import normalize_url
 from .protocol import ID, RESERVED, TERMINAL, code_id, derive_key, digest, envelope, new_id, public_actor, text, validate_actor, verify
 from .ports import VisitStateError, describe_local
@@ -151,6 +153,10 @@ class WorldConnections(ConversationRouting):
                 if field in stored:
                     row[field] = copy.deepcopy(stored[field])
         result["history"] = [row for row in result.get("visits", []) if row.get("arrived_at")]
+        for row in result["history"]:
+            stored = self._state["visits"].get(row["id"])
+            if stored and row["status"] in TERMINAL:
+                row["theater"] = self._history_theater(stored)
         result["diagnostics"] = [row for row in result.get("visits", [])
                                  if not row.get("arrived_at") and row["status"] not in RESERVED]
         for item in result.get("manual_attempts", []):
@@ -171,6 +177,24 @@ class WorldConnections(ConversationRouting):
                                   for actor_id, status in conn.get("availability", {}).items()
                                   if status.get("allowed") is False and status.get("reset_at", 0) > self._now()]
         return result
+
+    def _history_theater(self, visit: dict) -> list[dict]:
+        cached = getattr(self, "_theater_cache", None)
+        if cached is None:
+            cached = self._theater_cache = OrderedDict()
+        visit_id = visit["id"]
+        rows = visit.get("log") or []
+        # Confirmed logs are append-only. Ledger changes after a visit ends
+        # (for example, a late farewell) can append a new closing line.
+        revision = (len(rows), rows[-1] if rows else None, visit.get("ended_at"),
+                    (visit.get("outing") or visit.get("scene") or {}).get("activity"))
+        hit = cached.get(visit_id)
+        if hit is None or hit[0] != revision:
+            hit = cached[visit_id] = (revision, visit_theater_excerpt(self._record_card_snapshot(visit)))
+        cached.move_to_end(visit_id)
+        if len(cached) > self.config.history_keep:
+            cached.popitem(last=False)
+        return copy.deepcopy(hit[1])
 
     async def public_record(self, scope: str, visit_id: str, before: int = 0, limit: int = 96) -> dict[str, Any]:
         """Read public facts from this life; before is a row boundary, 0 means latest."""

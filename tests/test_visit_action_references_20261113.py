@@ -205,7 +205,7 @@ class ActionReferenceTests(unittest.TestCase):
         self.assertEqual(result["scene_update"]["action_ids"], ["s0-a1"])
         with self.assertRaises(actor_fixture.VisitDecisionError) as failure:
             parser("turn", json.dumps({"scene_update": {"summary": "没有引用依据"}}))
-        self.assertEqual(failure.exception.format_issue, "action_references")
+        self.assertEqual(failure.exception.format_issue, "scene_update_fields")
         rules = actor_fixture.VisitActorPort._decision_output_rules("turn", {"model_retry": {
             "category": "format", "phase": "turn", "failures": 1, "format_issue": "action_references"}})
         self.assertIn("动作引用或执行条件不成立", rules)

@@ -51,6 +51,52 @@ class PersonalVisitIntentTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(VisitDecisionError):
                 await self.request(value, {"activity_intent": invalid})
 
+    async def test_actor_prompt_retains_latest_real_remarks_across_many_action_records(self):
+        value = self.shared_visit("host")
+        value["log"] = [
+            {"actor_id": value["guest_id"], "kind": "say", "text": "咱们玩个别的吧。"},
+            {"actor_id": value["host_id"], "kind": "say", "text": "想听你唱一句。"},
+            {"actor_id": "unconfirmed-speaker", "kind": "say", "text": "我替她答应了。"},
+            *({"actor_id": value["host_id"], "kind": "action_plan", "text": f"看着桌面 {i}"} for i in range(12)),
+        ]
+        before = copy.deepcopy(value)
+        _, context, request = await self.request(value, {"say": "你挑一件想玩的，我来猜。"})
+        self.assertEqual(value, before)
+        rows = context["confirmed_log"]
+        self.assertEqual([(row["speaker"], row["text"]) for row in rows if row.get("earlier")],
+            [("friend", "咱们玩个别的吧。"), ("self", "想听你唱一句。")])
+        self.assertEqual(len(rows), 14)
+        self.assertIn("不轮流宣判同一结论", request["system_prompt"])
+        self.assertIn("不把摸一下、转一下、看一下同一物件拆成来回打卡", request["system_prompt"])
+
+    async def test_incident_from_a_new_plan_is_only_observed_after_arrival(self):
+        value = self.shared_visit()
+        offer = {"place": "钟楼", "activity": "听钟声猜刻数", "minutes": 10, "travel_seconds": 90,
+                 "event": "钟摆多响了一下"}
+        value["outing_offer"] = offer
+        _, context, request = await self.request(value, {"outing_accept": True, "say": "听一圈看看。"})
+        self.assertEqual(context["visit_incident"], {})
+        self.assertIn("可在outing.event写一件可感知的现场变化", request["system_prompt"])
+
+        begin_activity(value, offer, self.clock.now())
+        _, context, request = await self.request(value, {"say": "先走过去。"})
+        self.assertEqual(context["visit_incident"], {"state": "upcoming"})
+        self.assertNotIn(offer["event"], json.dumps(context, ensure_ascii=False))
+        self.assertIn("尚未抵达", context["current_place"])
+        self.assertIn("不当作已亲历", request["system_prompt"])
+
+        self.clock.advance(90)
+        _, context, _ = await self.request(value, {"say": "刚才那声听起来像在加拍。"})
+        self.assertEqual(context["visit_incident"], {"state": "noticed", "text": offer["event"]})
+        self.assertEqual(context["current_place"], "钟楼")
+
+    async def test_incident_from_earlier_scene_remains_background(self):
+        value = self.shared_visit("host")
+        value["log"] = [{"actor_id": value["host_id"], "kind": "event", "text": "一张纸被风卷起来"}]
+        begin_activity(value, {"place": "屋里", "activity": "休息", "minutes": 10}, self.clock.now())
+        _, context, _ = await self.request(value, {"continue_activity": True})
+        self.assertEqual(context["visit_incident"], {"state": "earlier", "text": "一张纸被风卷起来"})
+
     async def test_real_adapter_and_core_keep_bounded_optional_intent(self):
         value = self.shared_visit("host")
         for intent in (None, {}, [], {"want": False, "enough": 7},

@@ -14,6 +14,8 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .visit_theater import theater_moments
+
 CARD_WIDTH = 900
 CARD_SCALE = 1.5
 _TERMINAL = {"completed", "declined", "expired", "interrupted", "closed", "ended", "cancelled", "failed"}
@@ -282,8 +284,9 @@ def _entries(visit: dict, zone: tzinfo) -> list[dict]:
 
 
 def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
-                           max_page_height: int = 5200, now: float | None = None) -> list[dict]:
-    """Build one complete tall card from an ended visit's confirmed transcript.
+                           max_page_height: int = 5200, now: float | None = None,
+                           compact: bool = False) -> list[dict]:
+    """Build one card from an ended visit's confirmed transcript.
 
     The list-shaped API and ``max_page_height`` remain compatible with callers;
     height is never a pagination or cropping boundary. Render the entire card.
@@ -325,11 +328,23 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
             "end_time": end.strftime("%H:%M") if end else "", "end_reason": _text(visit.get("end_reason")),
             "width": CARD_WIDTH, "met": met}
     rows = _entries(visit, zone)
+    theater = compact and met
+    if theater:
+        # The cover already names a single location. Keep it once and let
+        # the selected exchange carry the occasion, besides travel notices.
+        if len(activity) > 68:
+            base["activity"] = activity[:67].rstrip("，、；： ") + "…"
+        rows = theater_moments(rows, activity)
+        if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
+            base["end_reason"] = ""
     if not rows:
         rows = [{"category": "chronicle", "kind": "empty", "kind_class": "empty", "side": "shared", "tag": "相见记录",
                  "seq": None, "time": "", "day": "", "continued": False,
-                 "parts": [{"type": "chronicle", "label": "", "text": "这次相见没有留下逐句经过。" if met else "这次约见没有留下逐句经过。"}]}]
-    return [{**base, "entries": rows, "estimated_height": 920 + sum(_entry_height(row) for row in rows),
+                 "parts": [{"type": "chronicle", "label": "", "text":
+                            "这次相见没有留下可选的公开片段。" if theater else
+                            "这次相见没有留下逐句经过。" if met else "这次约见没有留下逐句经过。"}]}]
+    return [{**base, "entries": rows, "theater": theater,
+             "estimated_height": 920 + sum(_entry_height(row) for row in rows),
              "page": 1, "pages": 1, "first": True, "last": True}]
 
 
@@ -337,3 +352,13 @@ def render_visit_card_html(page: dict) -> str:
     """Render a page for local browser screenshots; AstrBot already bundles Jinja2."""
     from jinja2 import Environment, StrictUndefined
     return Environment(autoescape=True, undefined=StrictUndefined).from_string(visit_card_template()).render(**page)
+
+
+def visit_theater_excerpt(visit: dict) -> list[dict]:
+    """Editor-only projection with the same selected words as the PNG."""
+    pages = build_visit_card_pages(visit, compact=True)
+    if not pages or not pages[0]["theater"]:
+        return []
+    return [{"type": row["category"], "side": row["side"], "name": row.get("speaker", ""),
+             "kind": row["kind"], "text": row["parts"][0]["text"]}
+            for row in pages[0]["entries"] if row["kind"] != "empty"]

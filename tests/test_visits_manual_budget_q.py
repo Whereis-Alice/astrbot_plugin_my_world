@@ -115,6 +115,73 @@ class ManualVisitBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.a.engine._background_active, 100)
         self.assertFalse(any("_visit_manual" in call for call in self.a.llm.calls))
 
+    async def test_admin_test_visit_uses_no_daily_quota_on_either_world(self):
+        await self.a.service.refresh_connection(self.b.service._state["instance_id"])
+        a_ledger, a_before = await self.exhaust(self.a)
+        b_ledger, b_before = await self.exhaust(self.b)
+        self.a.plugin._can_admin = lambda _event: True
+        self.a.plugin.in_self_initiated_call = lambda: False
+        event = SimpleNamespace(unified_msg_origin=self.scope,
+            get_sender_id=lambda: "admin", get_self_id=lambda: "bot")
+        args = ["test"]
+
+        result = await tool_fixture.tools.run_visit_test(self.a.plugin, event, args)
+
+        self.assertIn("已提交", result)
+        self.assertIn("offer", self.operations)
+        visit_id = next(iter(self.b.service._state["visits"]))
+        received = self.b.service._state["visits"][visit_id]
+        self.assertEqual(received["status"], "offered")
+        self.assertTrue(received["manual"])
+        self.assertFalse(received.get("arrived_at"))
+        await self.b.service._advance(visit_id)
+        self.assertTrue(received.get("arrived_at"))
+        self.assertEqual(len(self.a.llm.calls), 1)
+        self.assertEqual(len(self.b.llm.calls), 1)
+        self.assertEqual(await self.a.db.call("background_status", a_ledger), a_before)
+        self.assertEqual(await self.b.db.call("background_status", b_ledger), b_before)
+        self.assertFalse(self.a.service._state["draws"])
+        self.assertFalse(self.b.service._state["draws"])
+        self.assertIn("已有邀请", await tool_fixture.tools.run_visit_test(self.a.plugin, event, args))
+        self.assertEqual(list(self.a.service._state["visits"]), [visit_id])
+        self.assertFalse(self.a.service._state.get("manual_invites"))
+
+    async def test_new_only_manual_offer_cannot_resume_an_existing_visit(self):
+        proposal = await self.a.service.invite(self.scope, self.peer_id, manual=True)
+        visit = self.a.service._state["visits"][proposal["id"]]
+        before = copy.deepcopy(visit)
+        original = self.a.service._prepare_peer
+
+        async def concurrent(_scope, peer_id):
+            # Simulate a late binding completing as another request wins the life.
+            return peer_id
+
+        self.a.service._prepare_peer = concurrent
+        try:
+            with self.assertRaisesRegex(ValueError, "等它结束"):
+                await self.a.service.invite(self.scope, self.peer_id, reason="第二次请求",
+                                            manual=True, new_only=True)
+        finally:
+            self.a.service._prepare_peer = original
+        self.assertEqual(visit, before)
+        self.assertFalse(self.a.service._state.get("manual_invites"))
+
+    async def test_admin_test_visit_still_allows_receiver_to_decline(self):
+        await self.a.service.refresh_connection(self.b.service._state["instance_id"])
+        self.a.plugin._can_admin = lambda _event: True
+        self.a.plugin.in_self_initiated_call = lambda: False
+        event = SimpleNamespace(unified_msg_origin=self.scope,
+            get_sender_id=lambda: "admin", get_self_id=lambda: "bot")
+        self.b.llm.default_reply = '{"accept":false,"say":"我今天想自己待一会儿。"}'
+
+        self.assertIn("已提交", await tool_fixture.tools.run_visit_test(self.a.plugin, event, ["test"]))
+        received = next(iter(self.b.service._state["visits"].values()))
+        await self.b.service._advance(received["id"])
+
+        self.assertEqual(received["status"], "declined")
+        self.assertFalse(received.get("arrived_at"))
+        self.assertEqual(len(self.b.llm.calls), 1)
+
     async def test_automatic_peer_exhaustion_is_checked_before_any_proposal_and_retained(self):
         await self.exhaust(self.b)
         # Keep the started allowance settings unchanged: a real configuration

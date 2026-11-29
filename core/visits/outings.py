@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import math
+import unicodedata
 
 from .protocol import ID, clean_outing_offer
 from .activities import begin_shared_activity
@@ -119,9 +120,24 @@ def proposed_activity(decision: dict) -> dict:
 
 def activity_offer(visit: dict, decision: dict, now: float) -> dict:
     """Use the same supported proposal shapes for planning and execution checks."""
-    if decision.get("continue_activity") and visit.get("outing"):
+    current = visit.get("outing") or {}
+    if decision.get("continue_activity") and current:
         return {}
-    return proposed_activity(decision)
+    offer = proposed_activity(decision)
+    if not current or not offer or offer.get("return_after") or offer.get("travel_seconds"):
+        return offer
+
+    def same_label(left, right):
+        def key(value):
+            return unicodedata.normalize("NFKC", str(value or "")).casefold().strip(" .。!?！？")
+        return key(left) == key(right)
+
+    if (all(same_label(offer.get(field), current.get(field)) for field in ("place", "activity"))
+            and (not offer.get("event") or same_label(offer["event"], (visit.get("scene") or {}).get("event")))):
+        # An estimated duration or a changed punctuation mark is not a new stop.
+        # The current actions, outcome and quiet clock remain available.
+        return {}
+    return offer
 
 
 def valid_quiet_action_ids(value: object) -> bool:

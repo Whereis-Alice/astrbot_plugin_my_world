@@ -78,12 +78,12 @@ class VisitCardExportBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('cardExportStarts.length'), 1)
         self.refresh()
         expect(self.generate()).to_be_disabled()
-        expect(self.panel()).to_contain_text('正在整理完整记录')
+        expect(self.panel()).to_contain_text('正在生成小剧场卡片')
         self.page.evaluate("cardExportMode='ready'")
         expect(self.panel().locator('img')).to_be_visible()
         self.assertEqual(self.page.evaluate('cardExportDownloads.length'), 0)
         self.assertEqual(self.page.evaluate("cardExportReads.filter(item=>item.endpoint==='visits/card-export-page').map(item=>item.payload.page)"), [0])
-        expect(self.panel().locator('img')).to_have_attribute('alt', '本次相见的完整长卡片')
+        expect(self.panel().locator('img')).to_have_attribute('alt', '本次相见的小剧场卡片')
         self.assertEqual(self.panel().get_by_role('button', name='上一张', exact=True).count(), 0)
         self.assertEqual(self.panel().get_by_role('button', name='下一张', exact=True).count(), 0)
         self.assertEqual(self.panel().get_by_role('button', name='下载全部 ZIP', exact=True).count(), 0)
@@ -99,9 +99,9 @@ class VisitCardExportBrowserTests(unittest.TestCase):
 
     def test_ready_preview_and_zoom_stay_inside_desktop_and_mobile(self):
         self.ready()
-        expect(self.panel()).to_contain_text('不发送到 QQ')
-        expect(self.panel()).to_contain_text('完整记录生成一张长图')
-        expect(self.panel()).to_contain_text('已生成完整长图')
+        expect(self.panel()).to_contain_text('手动生成不会发送到 QQ')
+        expect(self.panel()).to_contain_text('把小剧场生成一张图')
+        expect(self.panel()).to_contain_text('已生成小剧场')
         for width, height in [(1440, 1000), (390, 844)]:
             self.host.set_viewport_size({'width': width, 'height': height})
             self.panel().scroll_into_view_if_needed()

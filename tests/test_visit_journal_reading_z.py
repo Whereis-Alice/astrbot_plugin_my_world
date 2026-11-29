@@ -43,6 +43,29 @@ class VisitJournalReadingTests(unittest.TestCase):
         expect(card.locator(".visits-visit-body")).to_be_visible()
         return card
 
+    def open_full_record(self, identifier):
+        card = self.open_record(identifier)
+        raw = card.locator(".visits-full-transcript")
+        if raw.count() and not raw.evaluate("node => node.open"):
+            raw.locator("summary").first.click()
+        return card
+
+    def test_theater_opens_before_original_transcript(self):
+        self.seed_history(self.visit("theater", [
+            {"seq": 1, "actor_id": "home:isla", "kind": "say", "text": "我刚才眨了一下。"},
+            {"seq": 2, "actor_id": "away:alice", "kind": "action_plan", "text": "准备检查杯子位置。"},
+        ], theater=[{"type": "speech", "side": "local", "name": "艾拉", "text": "我刚才眨了一下。"}]))
+        card = self.open_record("theater")
+        theater = card.locator(".visits-theater")
+        expect(theater).to_contain_text("相见小剧场")
+        expect(theater.locator(".visits-log-head strong")).to_have_text("艾拉")
+        expect(theater.locator(".visits-log-say")).to_have_text("我刚才眨了一下。")
+        raw = card.locator(".visits-full-transcript")
+        expect(raw.locator(".visits-log-action")).to_be_hidden()
+        raw.locator("summary").first.click()
+        expect(raw.locator(".visits-log-action")).to_be_visible()
+        self.assertEqual(self.errors, [])
+
     def test_arrival_is_a_neutral_meeting_before_the_actual_character_line(self):
         self.seed_history(self.visit("arrival", [
             {"seq": 1, "actor_id": "home:isla", "kind": "arrival", "at": 1793657400,
@@ -50,7 +73,7 @@ class VisitJournalReadingTests(unittest.TestCase):
             {"seq": 2, "actor_id": "home:isla", "kind": "say", "at": 1793657401,
              "text": "我去拿两只茶杯。"},
         ]))
-        card = self.open_record("arrival")
+        card = self.open_full_record("arrival")
         arrival = card.locator('.visits-moment[data-record-kind="arrival"]')
         expect(arrival.get_by_text("相见", exact=True)).to_be_visible()
         expect(arrival.locator(".visits-log-head, .visits-log-avatar, .visits-log-say")).to_have_count(0)
@@ -173,7 +196,7 @@ class VisitJournalReadingTests(unittest.TestCase):
         self.seed_history(self.visit("cross-day", logs, created_at=created, started_at=started,
                                      arrived_at=arrived, ended_at=arrived + 3600))
         expect(self.page.locator(".visits-history .visits-moment")).to_have_count(0)
-        card = self.open_record("cross-day")
+        card = self.open_full_record("cross-day")
         expected_day = self.page.evaluate("at => String(new Date(at*1000).getDate()).padStart(2,'0')", arrived)
         previous_day = self.page.evaluate("at => String(new Date(at*1000).getDate()).padStart(2,'0')", started)
         self.assertNotEqual(expected_day, previous_day)
@@ -215,7 +238,7 @@ class VisitJournalReadingTests(unittest.TestCase):
         }""")
         logs = self.page.evaluate("readingRows.slice(97)")
         self.seed_history(self.visit("paged", logs, log_offset=97, log_count=289))
-        card = self.open_record("paged")
+        card = self.open_full_record("paged")
         expect(card.locator(".visits-log-say:visible")).to_have_count(192)
         for count in (288, 289):
             card.get_by_role("button", name="继续往前翻", exact=True).click()
@@ -267,7 +290,7 @@ class VisitJournalReadingTests(unittest.TestCase):
             self.page.get_by_role("button", name="继续翻阅", exact=True).click()
             expect(entries).to_have_count(count)
         expect(self.page.get_by_role("button", name="继续翻阅", exact=True)).to_have_count(0)
-        card = self.open_record("note-45")
+        card = self.open_full_record("note-45")
         expect(card.locator(".visits-log-say")).to_have_text("札记正文 45")
         self.page.evaluate("""() => {
           visitData.history.push({id:'note-46',status:'completed',arrived_at:1793660400,
@@ -294,7 +317,7 @@ class VisitJournalReadingTests(unittest.TestCase):
         self.seed_history(*records)
         entries = self.page.locator(".visits-history > details[data-visit-id]")
         expect(entries).to_have_count(20)
-        first = self.open_record("delayed-1")
+        first = self.open_full_record("delayed-1")
         expect(first.locator(".visits-log-say")).to_have_text("刷新前札记 1")
         self.page.evaluate("""() => {
           const read=AstrBotPluginPage.apiGet;

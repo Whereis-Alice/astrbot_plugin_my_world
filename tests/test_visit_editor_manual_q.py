@@ -16,7 +16,7 @@ class EditorManualIntegrationTests(unittest.IsolatedAsyncioTestCase):
         first_ledger, first_before = await self.exhaust(self.a)
         second_ledger, second_before = await self.exhaust(self.b)
         routes = []
-        self.a.plugin.context = SimpleNamespace(register_web_api=lambda *row: routes.append(row))
+        self.a.plugin.context.register_web_api = lambda *row: routes.append(row)
         self.a.plugin.auth = SimpleNamespace(check=lambda token: token == "editor-fixture")
         web_fixture.api.register_visit_apis(self.a.plugin, "plugin")
         invite = next(row[1] for row in routes if row[0].endswith("/visits/invite"))

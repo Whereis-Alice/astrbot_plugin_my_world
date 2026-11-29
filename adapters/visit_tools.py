@@ -10,6 +10,7 @@ from pydantic.dataclasses import dataclass
 
 from .profile_weaver_tools import FunctionTool, AstrAgentContext, ContextWrapper
 from ..core.evidence import direct_text
+from ..core.visits.transport import VisitTransportError
 
 TOOL_NAMES = ("mw_world_friends", "mw_world_visit", "mw_world_return")
 _INVITATION = re.compile(r"串门|拜访|做客|作客|邀请|见个面|见面|去趟|请.{0,20}(来|过来)|去.{0,30}(找|看|玩|坐坐|聚|世界|家)|visit|invite", re.I)
@@ -61,6 +62,70 @@ def _scope(plugin: Any, event: Any, *, mutate: bool = False) -> str:
         if sender == str(event.get_self_id() or "").strip():
             raise ValueError("角色自己的消息不能作为邀请授权。")
     return plugin.engine.state_key(origin)
+
+
+async def run_visit_test(plugin: Any, event: Any, args: list[str]) -> str:
+    """Start one normal visit proposal from a real administrator's session."""
+    if not plugin._can_admin(event):
+        return "只有管理员可以发起串门测试。"
+    if not args or args[0].casefold() not in {"test", "测试"}:
+        return "用法 /mw visit test [友邻名称或 ID]"
+    origin = str(event.unified_msg_origin or "")
+    try:
+        scope = _scope(plugin, event, mutate=True)
+        if not plugin.engine.session_transport_available(origin):
+            return "当前会话的适配器暂不可用，无法发起串门测试。"
+        service = plugin.visits
+        overview = await service.overview(scope)
+        if (
+            plugin.visits is not service
+            or str(event.unified_msg_origin or "") != origin
+            or _scope(plugin, event, mutate=True) != scope
+            or not plugin._can_admin(event)
+            or not plugin.engine.session_transport_available(origin)
+        ):
+            return "会话、管理权限或串门服务已有变化，请重新发起。"
+        if not overview.get("scope_enabled"):
+            return "这个生活尚未参与串门，请先在「友邻与串门」勾选。"
+        if overview.get("active") or overview.get("queued_invitation"):
+            return "这个生活已有邀请或串门，请等它结束后再测试。"
+        peers = {row["id"]: row for row in overview.get("peers", [])
+                 if row.get("id") and row.get("enabled", True)}
+        if not peers:
+            return "这个会话没有可联系的已配对友邻，可在「友邻与串门」检查目录。"
+        selector = " ".join(args[1:])
+        folded = selector.casefold()
+        if selector in peers:
+            candidates = [selector]
+        elif selector:
+            candidates = [
+                peer_id for peer_id, row in peers.items()
+                if any(folded == " ".join(str(row.get(key) or "").split()).casefold()
+                       for key in ("alias", "name", "world"))
+            ]
+        else:
+            candidates = list(peers)
+        if not candidates:
+            return "当前会话没有这个名称或 ID 的友邻，请到「友邻与串门」确认。"
+        if len(candidates) != 1:
+            return "当前有多位符合条件的友邻，请用 /mw visit test <友邻名称或 ID> 指定一位。"
+        # Use human invitation accounting without converting or queuing any
+        # ongoing visit. Routing and the other actor's decision stay in VisitService.
+        result = await service.invite(
+            scope, candidates[0], direction="outgoing", manual=True, new_only=True,
+        )
+    except (VisitTransportError, ConnectionError, TimeoutError, OSError):
+        return "暂时无法确认友邻的答复，请在「友邻与串门」查看进度。"
+    except ValueError as exc:
+        return str(exc)
+    status = result.get("status")
+    if status == "active":
+        return "串门已开始，可在「友邻与串门」查看经过。"
+    if status in {"declined", "expired", "interrupted"}:
+        return "这次没能约成，可在「友邻与串门」查看原因。"
+    if status in {"finishing", "completed"}:
+        return "本次串门正在收尾或已经结束，可在「友邻与串门」查看记录。"
+    return "已提交串门测试请求，可在「友邻与串门」查看邀请进度。"
 
 
 def _evidence(event: Any, evidence: Any, pattern: re.Pattern) -> list[str]:

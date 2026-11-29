@@ -48,9 +48,10 @@ body{font-family:"Noto Sans CJK SC","Noto Sans SC","WenQuanYi Micro Hei","Micros
 .ending-head{display:flex;align-items:center;gap:12px;color:#d2bfea;font-size:20px;letter-spacing:1px}.ending-head .end-time{margin-left:auto;color:#bab7cd;font-size:17px;letter-spacing:1px}
 .ending p{font-size:21px;color:#c6c8db;line-height:1.8;margin:13px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .footer{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:0 54px;padding:21px 0 29px;color:#aba7c1;font-size:15px;letter-spacing:2px}.footer .imprint{white-space:nowrap;color:#b7accb}
+.theater .entry{padding-top:14px;padding-bottom:16px}
 </style>
 </head>
-<body><article class="card">
+<body><article class="card{% if theater|default(false) %} theater{% endif %}">
 <header class="cover">
   <div class="eyebrow"><span class="star">✦</span><span>相 见 札 记</span><span class="brand">小世界</span></div>
   <h1 class="title">{{ title|e }}</h1>
@@ -60,7 +61,7 @@ body{font-family:"Noto Sans CJK SC","Noto Sans SC","WenQuanYi Micro Hei","Micros
   <svg class="sky" viewBox="0 0 218 146" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="163" cy="39" r="14" fill="#ddd4f4"/><circle cx="163" cy="39" r="24" fill="none" stroke="#a69bbd" stroke-opacity=".22"/><path d="M0 119Q36 83 72 112T154 108T218 91V146H0Z" fill="#525b81"/><path d="M-5 134Q44 100 93 126T181 116T230 113" fill="none" stroke="#7ba4a2" stroke-width="4" stroke-opacity=".5"/><path d="M82 108h42v11q0 12-21 12t-21-12zM124 111h5q9 0 9 7t-12 7M77 135h53M94 100q-7-7 0-14M110 100q-7-7 0-14" fill="none" stroke="#c8c4df" stroke-width="1.3"/><circle cx="32" cy="33" r="1.7" fill="#aeb8c9"/><circle cx="95" cy="19" r="1.2" fill="#aeb8c9"/><circle cx="196" cy="64" r="1.5" fill="#aeb8c9"/><path d="M45 65v8m-4-4h8" stroke="#b4a7d7" stroke-width="1"/></svg>
 </header>
 <main class="content">
-<div class="section-head">那天 · 一起</div>
+<div class="section-head">{% if theater|default(false) %}相见小剧场{% else %}那天 · 一起{% endif %}</div>
 {% set day = namespace(value="") %}
 {% for entry in entries %}
   {% if entry.category == "route" %}

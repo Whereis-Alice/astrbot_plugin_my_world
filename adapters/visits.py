@@ -79,6 +79,43 @@ def _speaker(visit: dict, local: dict, actor_id: Any) -> str:
     return "unknown"
 
 
+def _turn_rows(visit: dict, local: dict) -> list[tuple[dict, bool]]:
+    """Keep the latest remark from each person visible through action bookkeeping."""
+    rows = [row for row in visit.get("log", []) if isinstance(row, dict)]
+    recent = rows[-12:]
+    present = {_speaker(visit, local, row.get("actor_id")) for row in recent
+               if row.get("kind") == "say" and _text(row.get("text"), 400)}
+    missing = {"self", "friend"} - present
+    earlier = []
+    if missing:
+        for row in reversed(rows[:-12]):
+            if row.get("kind") != "say" or not _text(row.get("text"), 400):
+                continue
+            speaker = _speaker(visit, local, row.get("actor_id"))
+            if speaker in missing:
+                earlier.append(row)
+                missing.remove(speaker)
+                if not missing:
+                    break
+    return [(row, True) for row in reversed(earlier)] + [(row, False) for row in recent]
+
+
+def _incident_context(visit: dict, scene: dict, *, traveling: bool) -> dict:
+    """Distinguish an offered destination circumstance from one already witnessed."""
+    current = _text(scene.get("event"), 240)
+    if current:
+        if traveling:
+            return {"state": "upcoming"}
+        state = "resolved" if visit.get("event_stage") == "resolved" else "noticed"
+        return {"state": state, "text": current}
+    for row in reversed(visit.get("log", [])):
+        if isinstance(row, dict) and row.get("kind") == "event":
+            earlier = _text(row.get("text"), 240)
+            if earlier:
+                return {"state": "earlier", "text": earlier}
+    return {}
+
+
 class VisitActorPort(VisitCardActorMixin):
     """Every participant is decided by its own configured main model."""
 
@@ -418,6 +455,7 @@ class VisitActorPort(VisitCardActorMixin):
             shared = activity_context(visit, reviewed_at)
             experiences = await local_chat_experiences(engine, visit, limit=8)
             current_place = local["place"]
+            traveling = False
             if visiting:
                 if visit.get("outing_version") == 1:
                     # The host's proposal is still a proposal until both actors
@@ -433,6 +471,7 @@ class VisitActorPort(VisitCardActorMixin):
                         origin = _text(outing.get("origin_place"), 80)
                         travel = outing.get("travel_seconds", 0)
                         if type(travel) in {int, float} and math.isfinite(travel) and travel > 0:
+                            traveling = True
                             current_place = ("从" + (origin or "先前所在处") + "前往" +
                                              (_text(outing.get("place"), 80) or "约好的地点") + "途中（尚未抵达）")
                         else:
@@ -452,7 +491,11 @@ class VisitActorPort(VisitCardActorMixin):
                 if isinstance(request, dict) and request.get("id") != handled.get(actor_id)][:2]
 
             # No chat window, private promises, raw thoughts or host tool catalog.
-            log_rows = visit_review_rows(visit, limit=24) if phase == "finish" else visit.get("log", [])[-12:]
+            if phase == "turn":
+                log_rows = _turn_rows(visit, local)
+            else:
+                rows = visit_review_rows(visit, limit=24) if phase == "finish" else visit.get("log", [])[-12:]
+                log_rows = [(row, False) for row in rows if isinstance(row, dict)]
             materials = {"phase": phase, "role": visit.get("role"),
                          "self": {"id": own_id, "actor_id": local["actor_id"],
                                   "name": local["name"], "world": local["world"]},
@@ -475,9 +518,9 @@ class VisitActorPort(VisitCardActorMixin):
                          "confirmed_log": [{"actor_id": _text(row.get("actor_id"), 160),
                                             "speaker": speaker(row),
                                             "kind": _text(row.get("kind"), 30),
-                                            "text": _text(row.get("text"), 400)}
-                                           for row in log_rows
-                                           if isinstance(row, dict)],
+                                            "text": _text(row.get("text"), 400),
+                                            **({"earlier": True} if earlier else {})}
+                                           for row, earlier in log_rows],
                          "previous_visits": past,
                          "recent_personal_activities": [_text(item.get("label"), 100) for item in
                              stable_interests(state, now=engine._now(), persona_key=local["persona_key"])[:4]],
@@ -487,6 +530,17 @@ class VisitActorPort(VisitCardActorMixin):
                          "current_world": (_text(remote.get("world"), 80) or "友邻世界")
                                           if visiting and visit.get("role") == "guest" else local["world"],
                          "home_place": local["place"], "energy": round(state.energy, 2)}
+            if phase == "turn":
+                incident = _incident_context(visit, scene, traveling=traveling)
+                materials["visit_incident"] = incident
+                if incident.get("state") == "upcoming":
+                    # Older saves may include the destination's incident in
+                    # their pending list even before travelers arrive.
+                    hidden = _text(scene.get("event"), 160)
+                    materials["scene"] = {key: value for key, value in scene.items() if key != "event"}
+                    materials["outing"] = {key: value for key, value in outing.items() if key != "event"}
+                    materials["shared_activity"] = {**shared,
+                        "pending": [item for item in shared.get("pending", []) if item != hidden]}
             if phase == "finish":
                 materials["review_of_ended_visit"] = {"arrived_at": visit.get("arrived_at"),
                     "ended_at": visit.get("ended_at"), "status": visit.get("status"),
@@ -805,7 +859,10 @@ class VisitActorPort(VisitCardActorMixin):
                 "活动由你根据性格、兴趣、眼前物件、朋友实际表达的愿望和上次未完的事自由产生，不受示例活动清单限制。"
                 "host_places只列可见地点的名字及邻接地点；结合当前所在、本人近期尝试和朋友真实表达的兴趣自由决定。"
                 "地方少时可以在这些地点附近自主探索，提出具体去处；仍需对方独立同意，不能预写结果。"
-                "东道主用outing:{place,activity,minutes,event?}提出具体地点和做什么，minutes支持小数，按合理真实耗时决定；event可省略。"
+                "东道主用outing:{place,activity,minutes,event?}提出具体地点和做什么，minutes支持小数，按合理真实耗时决定。"
+                "若这个地点和玩法自然会碰上一件值得回应的小插曲，可在outing.event写一件可感知的现场变化；"
+                "可好玩、碍事，也可只是意外惊喜。用眼前的地方和正在做的事生发，留给两人各自选择，不预写朋友的动作、台词或结果。"
+                "小插曲可省略，不需要另开破案、评判或打卡清单。新地点尚未共同接受或抵达前，别说成这件事已发生。"
                 "路途用travel_seconds表示合理秒数；短动作不必套五分钟，长期活动可分段继续。"
                 "出发地点以current_place为准，不能把home_place当成已经回到的出发点；从current_place到新outing.place的移动耗时写outing.travel_seconds，action_step只写抵达后的本人一步，不能在其中重复计算同一段移动。"
                 "只有双方独立确认后才开始活动。已经到访但尚无outing时，此刻就可提出第一段活动，不必等一个不存在的活动结束。"
@@ -813,6 +870,18 @@ class VisitActorPort(VisitCardActorMixin):
             )
         if phase == "turn":
             rules += (
+                "先从自己的性子和当下愿望出发，留意朋友最新的原话或实际行动。"
+                "可以接一个具体细节、自然顶一句、讲自己真的记得的趣事、发起一件想一起玩的事，或只继续手上的事。"
+                "两人可以有各自的趣味和看法；不要照搬朋友的比喻、称呼或评价来证明你听见了。"
+                "confirmed_log的earlier是为免忘记两人说过什么而保留的旧原话；它不等于朋友刚提出的新问题。"
+                "action_plan是个人已表达的动作选择；已经发生的变化以milestone或result为准。"
+                "有新进展就说新的那一点：不复唱自己的旧话，不轮流宣判同一结论，也不口头播报每个动作和记录。"
+                "留给动作的是一个有实际意义的选择或自然的一段连贯行动；不把摸一下、转一下、看一下同一物件拆成来回打卡。"
+                "精力够且真有兴致，可以提出自己的玩法或接朋友的反提议；想换口味可以在这里先用say/action_step提出或试一步。"
+                "同地同一件事的变化不用重开outing，发生了才按实际行动结算。"
+                "没有新话就不凑台词；确实想接着聊可用pause_minutes:0，想一起专注做事才留合适的安静时间。"
+                "这次先把眼前好玩的一件事走到自然停处。输赢出来、一起做完、或两人都失去兴致时，可以用自己的一个动作或一句话收住。"
+                "如果心里还有别的主意，也可以留到下一次；无需再确认每个细节才肯结束。"
                 "outing_requests是标注来源的真人新想法，有请求不代表已换地点、已完成活动或取消共同归家约定。"
                 "activity_progress是实际进度；outing.quiet_until是双方确认暂时安静共玩的时点，不是整段活动禁言。"
                 "actual_elapsed_minutes是这段活动已经实际相处的分钟数，planned_minutes是原先估时；past_planned_end说明原估时已过。"
@@ -834,6 +903,11 @@ class VisitActorPort(VisitCardActorMixin):
                 "动作本来要花的时间放不进去，就保留未完打算、自然结束或只做真实可完成的短步，不能改掉原归家时间。"
                 "若愿意活动后归家，给return_after:true及自己届时的farewell；双方各自同意后才成为约定。"
                 "farewell只用原话，不写预算、回合或系统限制；不愿约定可省略。"
+            )
+            rules += (
+                "visit_incident是共同场景里的小插曲。upcoming表示尚在路上，不当作已亲历；"
+                "noticed表示可以各自回应，resolved表示已公开结算，earlier是之前场景的事。"
+                "已经有一件就沿它的实际影响继续、放过或收尾，无需为了下一句话反复调查它或再加一件。"
             )
             if capabilities.get("confirmed_activity") or capabilities.get("pending_offer"):
                 rules += (
@@ -858,6 +932,7 @@ class VisitActorPort(VisitCardActorMixin):
                     "共同结果须同时引用同joint_id双方动作；只结算所引用动作，不能消费别的独立行动。"
                     "仅依据双方自主选择、到点的具体动作与已确认场景，不编造朋友动作、台词、内心、胜负或发现。"
                     "结算摘要只写所引用动作支持的具体变化，不能顺带把未观察的背景变化写成确认事实；时间经过本身不证明光线、天气或别处发生了变化。"
+                    "若所引用动作确实处理了小插曲，只记发生的变化，并从pending移去已处理的事项；不用再让两人轮流复述结论。"
                     "还有其他未结算动作时不能done:true；pending保留未确认事项，中途有依据的变化也可结算，不必等整段活动结束。"
                 )
         if phase == "scene":
@@ -939,7 +1014,7 @@ class VisitActorPort(VisitCardActorMixin):
                             '结构示例：{"outing":{"place":"你自己选的具体地点","activity":"你自己想做的事情","minutes":10}}。')
                 return (common + '双方已经见面，但没有outing，也没有待确认的outing_offer。'
                         '可以用say自由建议想一起做的任何事情、接朋友的话或稍候，由东道主提出具体outing再各自决定。'
-                        '现在不提交action_step、action_control、scene_update或outing_accept，个人小动作可作为action文字表达自己的打算，'
+                        '现在不提交action_step、action_control、scene_update或outing_accept，必要时用action简短表达本人打算，'
                         '但不能说成共同活动已执行或已有结果。'
                         '结构示例：{"say":"你想对朋友说的原话"}；想稍候可用{"continue_activity":true,"pause_minutes":0.5}。')
             rules = common + '已有双方确认的outing，可以继续交流和自主行动；continue_activity:true保留这段活动。'

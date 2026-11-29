@@ -137,7 +137,7 @@ from .adapters.profile_commands import (
 from .adapters.profile_weaver_tools import register_profile_tools, unregister_profile_tools
 from .adapters.tools import AstrBotTools, _clip_brief, _tool_result_text
 from .adapters.visits import VisitActorPort
-from .adapters.visit_tools import register_visit_tools, unregister_visit_tools
+from .adapters.visit_tools import register_visit_tools, run_visit_test, unregister_visit_tools
 from .core.visits import VisitConfig, VisitService
 from .adapters.vision import AstrBotVision, _images_head
 from .web.api import WebApiMixin
@@ -2594,6 +2594,10 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             yield event.plain_result(await self._handle_session_command(event, rest))
             return
 
+        if action in ("visit", "串门"):
+            yield event.plain_result(await run_visit_test(self, event, rest))
+            return
+
         if action in ("reload", "重载"):
             if not self._can_admin(event):
                 yield event.plain_result("只有管理员可以重载配置。")
@@ -3322,6 +3326,7 @@ def _help_text(pronoun: str = "她") -> str:
         "· /mw map               查看地图\n"
         "· /mw nickname lock|unlock|set <文本>|reset   群名片控制（管理员）\n"
         "· /mw session list|add [ID]|remove <ID>|enable|disable <ID>   会话白名单（管理员）\n"
+        "· /mw visit test [友邻名称或 ID]  发起一次普通串门（管理员）\n"
         "· /mw reload            热加载配置（管理员）\n"
         "· /mw reset [会话]      重置某个会话的状态（管理员）\n"
         "· /mw restore-default   恢复默认配置（管理员）\n"

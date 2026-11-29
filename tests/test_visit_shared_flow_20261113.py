@@ -23,10 +23,10 @@ class SharedVisitFlowTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = fixture.OutingClockTests.asyncSetUp
     advance = fixture.OutingClockTests.advance
 
-    async def start_shared(self, *, host_action=None, guest_action=None, travel=0, return_after=False):
+    async def start_shared(self, *, host_action=None, guest_action=None, travel=0, return_after=False, event=""):
         host = {"accept": True, "say": "先一起准备茶吧。", "outing": {
             "place": "湖边" if travel else "书房", "activity": "一起喝茶", "minutes": 30,
-            "pause_minutes": 20, "travel_seconds": travel, "return_after": return_after},
+            "pause_minutes": 20, "travel_seconds": travel, "return_after": return_after, "event": event},
             "farewell": "今天先到这里，下次再一起玩。"}
         guest = {"say": "好，我会自己准备杯子。", "outing_accept": True, "pause_minutes": 20,
                  "return_after": return_after, "farewell": "我先回家了，下次见。"}
@@ -145,6 +145,79 @@ class SharedVisitFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(context["traveling"])
         self.assertEqual({row["status"] for row in context["actions"]}, {"running"})
         self.assertEqual(context["ready_action_ids"], [])
+
+    async def test_destination_incident_is_recorded_once_at_actual_arrival(self):
+        visit_id, host, guest = await self.start_shared(travel=125.25, event="湖边的风把空纸杯吹翻了。")
+        self.assertEqual(host["event_stage"], "none")
+        self.assertEqual(guest["event_stage"], "none")
+        self.assertFalse(any(row["kind"] == "event" for row in host["log"]))
+        arrival = host["outing"]["started_at"]
+        self.advance(130)
+        await self.b.service.tick()
+        await self.b.service.tick()
+        facts = [(row["kind"], row["at"]) for row in host["log"] if row["kind"] in {"activity", "event"}]
+        self.assertEqual(facts, [("activity", arrival), ("event", arrival)])
+        self.assertEqual(host["event_stage"], "offered")
+        self.assertEqual(validate_snapshot(guest, self.b.service._wire(host), now=self.a.clock.now())["event_stage"], "offered")
+
+    async def test_exact_reoffer_does_not_reset_current_play(self):
+        visit_id, host, guest = await self.start_shared(host_action=action("我把茶倒进自己的杯子", 120))
+        stage = copy.deepcopy(host["shared_activity"])
+        route = copy.deepcopy(host["outing"]["route"])
+        self.b.llm.default_reply = json.dumps({"say": "这一杯我换另一种茶叶试试。", "pause_minutes": 0,
+            "outing": {"place": "书房。", "activity": "一起喝茶！", "minutes": 12}}, ensure_ascii=False)
+        await self.b.service.wake_local_experience(visit_id, self.scope, host["local"]["actor_id"],
+            host["local"]["persona_key"], self.b.clock.now(), seq=1)
+        await self.b.service._advance(visit_id)
+        self.assertFalse(host.get("outing_offer"))
+        self.assertEqual(host["outing"]["route"], route)
+        self.assertEqual(host["shared_activity"], stage)
+        self.assertEqual(guest["shared_activity"], stage)
+        self.assertEqual(host["outing_host_pause"], 0)
+
+    async def test_guest_cooperation_gets_one_host_decision_before_long_quiet(self):
+        visit_id, host, guest = await self.start_shared(guest_action=action("请她拿住纸的一角，我来折。", 12,
+                                                                            requires_peer=True))
+        step = host["shared_activity"]["action_steps"][host["guest_id"]][0]
+        original_quiet = host["outing"]["quiet_until"]
+        self.assertEqual(host["next_at"], step["accepted_at"] + self.cfg.poll_seconds)
+        self.assertLess(host["next_at"], original_quiet)
+        self.assertEqual(guest["outing"], host["outing"])
+        calls = len(self.b.llm.calls)
+        self.b.llm.default_reply = '{"thought":"让我再坐一会儿。","continue_activity":true,"pause_minutes":20}'
+        self.advance(self.cfg.poll_seconds - 1)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(len(self.b.llm.calls), calls)
+        self.advance(1)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(len(self.b.llm.calls), calls + 1)
+        self.assertEqual(host["next_actor"], host["host_id"])
+        self.assertEqual(host["outing"]["quiet_until"], original_quiet)
+        self.assertEqual(host["shared_activity"]["action_steps"][host["guest_id"]][0]["status"], "awaiting_peer")
+        self.advance(self.cfg.poll_seconds)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(len(self.b.llm.calls), calls + 1)
+
+    async def test_guest_counterproposal_gets_prompt_attention_without_forcing_a_reply(self):
+        self.a.llm.replies = ['{"accept":true,"say":"你手上还有空白纸吗？"}']
+        self.b.llm.default_reply = '{"accept":true,"say":"还有几张呢。"}'
+        self.a.llm.default_reply = '{"say":"那要来折一只谁都认不出来的动物吗？"}'
+        result = await self.a.service.invite(self.scope, self.peer_id, manual=True)
+        visit_id = result["id"]
+        await self.b.service._advance(visit_id)
+        await self.a.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.a.service._advance(visit_id)
+        host = self.b.service._state["visits"][visit_id]
+        self.assertFalse(host.get("outing"))
+        self.assertEqual(host["next_at"], self.b.clock.now() + self.cfg.poll_seconds)
+        self.assertEqual(host["next_actor"], host["host_id"])
+        self.b.llm.default_reply = '{"continue_activity":true,"pause_minutes":2,"thought":"先看她手里这张纸吧。"}'
+        self.advance(self.cfg.poll_seconds)
+        await self.b.service.tick()
+        self.assertEqual(host["next_actor"], host["host_id"])
+        self.assertEqual(host["next_at"], self.b.clock.now() + 120)
+        self.assertEqual(host["log"][-1]["text"], "那要来折一只谁都认不出来的动物吗？")
 
     async def test_group_experience_wake_preserves_quiet_choice_and_running_action(self):
         visit_id, host, _ = await self.start_shared(host_action=action("等水烧开", 180, waiting=True),
