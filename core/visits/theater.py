@@ -59,6 +59,15 @@ def theater_end(visit: dict, now: float) -> float | None:
     return None
 
 
+def theater_cutoff(visit: dict) -> float | None:
+    """Projected local return, usable by a read even if a worker is unavailable."""
+    deadline = theater_deadline(visit)
+    if deadline is None:
+        return None
+    outing = visit.get("outing") or {}
+    return outing["until"] if outing.get("return_agreed") else _closing_deadline(visit, deadline)
+
+
 def theater_pause_default(visit: dict, decision: dict) -> int:
     """Follow fresh dialogue at the ordinary cadence; silence can still rest."""
     speaking = decision.get("say") or decision.get("scene_update")

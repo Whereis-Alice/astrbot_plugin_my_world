@@ -6,7 +6,7 @@ import copy
 import math
 from typing import Any
 
-from .protocol import RESERVED, TERMINAL, clean_decision, clean_scene, new_id, public_actor, digest
+from .protocol import RESERVED, TERMINAL, clean_decision, clean_scene, clean_theater_edition, new_id, public_actor, digest
 from .activities import (record_action, advance_activity, apply_scene_update,
                          apply_action_control, next_activity_due, activity_context, action_capacity)
 from .history_pages import LOG_PAGE_SIZE, read_page
@@ -24,11 +24,12 @@ from .ports import VisitStateError, describe_local
 from .cancellation import candidate_commit_lock, preserve_cancelled_candidate
 from .departure import VisitDeparture
 from .intent import retain_activity_intent
-from .theater import (SCENE_SECONDS, THEATER_VERSION, theater_deadline, theater_end,
+from .theater import (SCENE_SECONDS, THEATER_VERSION, theater_cutoff, theater_deadline, theater_end,
                       theater_enabled, theater_pause_default)
+from .director import DIRECTOR_VERSION, VisitDirector, director_enabled, director_open_pending
 
 
-class VisitFlow(VisitDeparture, VisitRhythm):
+class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
     def _resume_paused_decision(self, visit):
         """Wake only on new facts; sync timestamps and ordinary ticks are not evidence."""
         retry = visit.get("model_retry") or {}
@@ -447,6 +448,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 "next_actor": guest, "next_at": self._now(), "event_stage": "none"}
         if self.config.outings_enabled and self.config.theater_enabled:
             visit["theater_version"] = THEATER_VERSION
+            if callable(getattr(self.actor_port, "direct_scene", None)):
+                visit.update(director_version=DIRECTOR_VERSION, director_opened=False)
         return visit
 
     async def _decide(self, visit_id, phase):
@@ -703,6 +706,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 raise ValueError("建立联系期间会话归属已变化，请重新联系")
             if not peer.get("enabled", True):
                 raise ValueError("这位友邻暂未开启联系")
+            await self._close_due_scenes_locked(scope)
             current = self.active(scope)
             if new_only and (current or self._state.get("manual_invites", {}).get(scope)):
                 raise ValueError("这个生活已有邀请或串门，请等它结束后再测试")
@@ -743,6 +747,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
 
     async def _manual_during_current_visit(self, scope, peer_id, reason, direction):
         async with self._lock:
+            await self._close_due_scenes_locked(scope)
             current = self.active(scope)
             if not current:
                 return None
@@ -867,7 +872,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             ended_at = theater_end(visit, now)
             if ended_at is None:
                 return False
-            self._advance_shared_clock(visit)
+            self._advance_shared_clock(visit, now=ended_at)
             await self._finish(visit, "completed", "这回先到这里", ended_at=ended_at)
             return True
         shared = visit.get("shared_activity") or {}
@@ -888,12 +893,13 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         await self._finish(visit, "completed", "", ended_at=outing["until"])
         return True
 
-    def _advance_shared_clock(self, visit):
+    def _advance_shared_clock(self, visit, *, now=None):
         if visit["role"] != "host" or visit.get("status") != "active":
             return False
+        now = self._now() if now is None else now
         outing = visit.get("outing") or {}
         changed = False
-        if (outing.get("travel_seconds") and outing.get("started_at", math.inf) <= self._now()
+        if (outing.get("travel_seconds") and outing.get("started_at", math.inf) <= now
                 and visit.get("outing_logged_stage") != outing.get("stage")):
             self._append(visit, visit["host_id"], "activity", outing["activity"])
             visit["log"][-1]["at"] = outing["started_at"]
@@ -904,7 +910,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 visit["log"][-1]["at"] = outing["started_at"]
                 visit["event_stage"] = "offered"
             changed = True
-        return advance_activity(visit, self._now()) or changed
+        return advance_activity(visit, now) or changed
 
     async def _drain_manual_invites(self):
         for scope, request in list(self._state.get("manual_invites", {}).items()):
@@ -953,6 +959,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                     visit["proposal_offer"]["duration"] = self.config.outing_duration_minutes * 60
                 if theater_enabled(visit):
                     visit["proposal_offer"]["theater_version"] = THEATER_VERSION
+                if director_enabled(visit):
+                    visit["proposal_offer"]["director_version"] = DIRECTOR_VERSION
                 visit["proposal_cursor"] = self._decision_cursor(visit, "propose")
                 await self._save()
             if visit.get("proposal_stage") != "prepared":
@@ -990,6 +998,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                         visit["outing_version"] = 0
                     if offered.get("theater_version") != THEATER_VERSION:
                         visit.pop("theater_version", None)
+                    if offered.get("director_version") != DIRECTOR_VERSION:
+                        visit.pop("director_version", None)
+                        visit.pop("director_opened", None)
                     visit["max_calls"] = min(visit["max_calls"], offered.get("max_calls", visit["max_calls"]))
                     visit["turn_limit"] = min(visit["turn_limit"], offered.get("turn_limit", visit["turn_limit"]))
                     visit["expires_at"] = min(visit["expires_at"], offered.get("expires_at", visit["expires_at"]))
@@ -1105,12 +1116,17 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         own_calls = visit["calls"][self._local_id(visit)]
         for key in ("status", "arrived_at", "scene", "log", "next_actor", "next_at", "turns", "event_stage", "ended_at", "end_reason",
                     "outing", "outing_offer", "outing_version", "action_plans", "budget_holds",
-                    "outing_requests", "outing_requests_handled", "outing_request_turn", "shared_activity", "departure_farewells"):
+                    "outing_requests", "outing_requests_handled", "outing_request_turn", "shared_activity", "departure_farewells",
+                    "director_opened"):
             if key in remote:
                 visit[key] = copy.deepcopy(remote[key])
         if "expires_at" in remote:
             visit["expires_at"] = remote["expires_at"] if outing_enabled(visit) and visit.get("arrived_at") else min(
                 visit["expires_at"], remote["expires_at"])
+        if visit["status"] == "completed" and director_enabled(visit):
+            edition = clean_theater_edition(remote.get("theater_edition"), logs)
+            if edition and not visit.get("theater_edition"):
+                visit["theater_edition"] = edition
         if outing_enabled(visit) and "outing_offer" not in remote:
             visit.pop("outing_offer", None)
         if visit.get("manual"):
@@ -1131,6 +1147,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
     async def _notify_end(self, visit_id):
         """Deliver a bounded durable goodbye without keeping the local life suspended."""
         await self._advance_departure(visit_id)
+        await self._prepare_theater_edition(visit_id)
         async with self._lock:
             visit = self._state["visits"].get(visit_id)
             notice = visit.get("end_pending") if visit else None
@@ -1197,6 +1214,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             raise ValueError("现在不能交付访客回合")
         if visit["next_actor"] != sender or payload.get("seq") != len(visit["log"]):
             raise ValueError("这个回合已过期")
+        if director_open_pending(visit):
+            raise ValueError("相见的场面尚未确认")
         if not visit.get("manual") and not outing_enabled(visit) and visit["turns"][sender] >= visit["turn_limit"]:
             raise ValueError("访客发言已到上限")
         result = clean_decision(payload.get("decision"))
@@ -1602,6 +1621,25 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         fresh_exchange = not offer and (result.get("say") or result.get("action"))
         visit["next_at"] = now + (self.config.poll_seconds if fresh_exchange else 300)
 
+    async def close_due_scenes(self) -> None:
+        """Release expired local scenes without waiting for inference or peer I/O."""
+        if self._closed or not self.config.enabled:
+            return
+        await self._load()
+        now = self._now()
+        if not any(visit["status"] == "active" and
+                   ((theater_cutoff(visit) or math.inf) <= now or theater_end(visit, now) is not None)
+                   for visit in self._state["visits"].values()):
+            return
+        async with self._lock:
+            await self._close_due_scenes_locked()
+
+    async def _close_due_scenes_locked(self, scope=None) -> None:
+        for visit in list(self._state["visits"].values()):
+            if (visit["status"] == "active" and theater_enabled(visit)
+                    and (scope is None or scope == visit["scope"])):
+                await self._complete_outing_if_due(visit)
+
     async def tick(self) -> None:
         if not self.config.enabled or self._closed or self.error or self._tick_lock.locked():
             return
@@ -1620,9 +1658,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                     await self._observe_record_card(visit_id)
                     continue
                 async with self._lock:
-                    if self._advance_shared_clock(visit):
-                        await self._save()
                     completed = await self._complete_outing_if_due(visit)
+                    if not completed and self._advance_shared_clock(visit):
+                        await self._save()
                     if not completed and self._resume_paused_decision(visit):
                         await self._save()
                 if completed:
@@ -1852,6 +1890,10 @@ class VisitFlow(VisitDeparture, VisitRhythm):
             await self._publish_outing_hold(visit_id)
             if visit.get("budget_notice_pending") or visit["status"] != "active":
                 return
+        if visit["role"] == "host" and director_open_pending(visit):
+            if await self._direct_visit(visit_id) and visit["status"] == "active":
+                await self._send(visit_id, {"op": "sync", "visit": self._wire(visit)})
+            return
         if self._activity_waiting(visit) and not paused_guest:
             return  # The same confirmed shared clock runs on both servers.
         async with self._lock:
@@ -1898,7 +1940,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                     return
                 await self._save()
             if (visit["status"] != "active" or self._activity_waiting(visit)
-                    or visit["next_actor"] != visit["guest_id"] or visit["next_at"] > self._now()):
+                    or director_open_pending(visit) or visit["next_actor"] != visit["guest_id"]
+                    or visit["next_at"] > self._now()):
                 return
             result = await self._decide(visit_id, "turn")
             if not result:
@@ -1928,6 +1971,10 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 await self._save()
             return
         if visit["next_actor"] != visit["host_id"]:
+            return
+        if director_enabled(visit) and await self._direct_visit(visit_id):
+            if visit["status"] == "active":
+                await self._send(visit_id, {"op": "sync", "visit": self._wire(visit)})
             return
         result = await self._decide(visit_id, "turn")
         if not result:

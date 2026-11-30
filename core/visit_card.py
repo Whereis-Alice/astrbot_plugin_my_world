@@ -214,7 +214,7 @@ def _current_stop(outing: dict, zone: tzinfo) -> dict:
     return outing
 
 
-def _entries(visit: dict, zone: tzinfo) -> list[dict]:
+def _entries(visit: dict, zone: tzinfo, *, merge_steps: bool = True) -> list[dict]:
     entries: list[dict] = []
     outing = visit.get("outing") if isinstance(visit.get("outing"), dict) else {}
     route = outing.get("route") if isinstance(outing.get("route"), list) else []
@@ -261,7 +261,7 @@ def _entries(visit: dict, zone: tzinfo) -> list[dict]:
             entry["parts"] = [part for part in parts if part["text"].rstrip("。！!")
                               != "双方接受邀请，开始在东道主世界相处"]
         previous = moments[-1] if moments else None
-        if (can_continue and kind in {"action", "action_plan", "experience"} and side != "unknown" and previous
+        if (merge_steps and can_continue and kind in {"action", "action_plan", "experience"} and side != "unknown" and previous
                 and previous["category"] == "speech" and previous["side"] == side
                 and kind not in previous["source_kinds"] and previous["source_row"].get("actor_id") == row.get("actor_id")
                 and _continues(previous["source_row"], row)):
@@ -327,14 +327,21 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
             "duration": duration, "status": visit_card_status(visit, now=now),
             "end_time": end.strftime("%H:%M") if end else "", "end_reason": _text(visit.get("end_reason")),
             "width": CARD_WIDTH, "met": met}
-    rows = _entries(visit, zone)
     theater = compact and met
+    edition = visit.get("theater_edition") if theater else None
+    title = _text(edition.get("title"))[:22] if isinstance(edition, dict) else ""
+    edition_rows = edition.get("rows") if title else None
+    edition_rows = (edition_rows if isinstance(edition_rows, list) and 3 <= len(edition_rows) <= 12
+                    and all(type(seq) is int for seq in edition_rows) else None)
+    if not edition_rows:
+        title = ""
+    rows = _entries(visit, zone, merge_steps=not edition_rows)
     if theater:
-        # The cover already names a single location. Keep it once and let
-        # the selected exchange carry the occasion, besides travel notices.
-        if len(activity) > 68:
+        if title:
+            base.update(title=title, activity=place)
+        elif len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        rows = theater_moments(rows, activity, staged=visit.get("theater_version") == 1)
+        rows = theater_moments(rows, activity, staged=visit.get("theater_version") == 1, edition_rows=edition_rows)
         if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
             base["end_reason"] = ""
     if not rows:

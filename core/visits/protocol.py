@@ -259,6 +259,22 @@ def clean_pause(value: dict, *, default: int = 5) -> float:
     return max(0, min(240, float(pause))) if type(pause) in {int, float} and math.isfinite(pause) else float(default)
 
 
+def clean_theater_edition(value: Any, log: list[dict]) -> dict[str, Any]:
+    """A finished script references its signed ledger and carries no replacement dialogue."""
+    if not isinstance(value, dict) or not isinstance(value.get("title"), str):
+        return {}
+    title = text(value.get("title"), 22)
+    rows = value.get("rows")
+    public = {row["seq"] for row in log if isinstance(row, dict) and type(row.get("seq")) is int and row.get("kind") in {
+        "invitation", "contact_reply", "say", "action", "action_plan", "action_control",
+        "activity", "event", "milestone", "result", "outcome",
+    }}
+    if (not title or not isinstance(rows, list) or not 3 <= len(rows) <= 12
+            or any(type(seq) is not int or seq not in public for seq in rows) or sorted(set(rows)) != rows):
+        return {}
+    return {"title": title, "rows": list(rows)}
+
+
 def clean_decision(value: Any, *, default_pause: int = 5) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("模型未提供有效串门选择")

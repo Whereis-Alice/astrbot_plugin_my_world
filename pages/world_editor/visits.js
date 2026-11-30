@@ -647,11 +647,13 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
     head.append(el("p", "visits-play-label", "相见小剧场"));
     const notArrivedAtStop = Number(visit.outing?.started_at) > Number(visit.ended_at);
     const place = notArrivedAtStop ? visit.outing?.origin_place : visit.outing?.place || visit.scene?.place;
-    head.append(el("h4", "", text(place) || "来坐一会儿"));
+    const playTitle = text(visit.theater_edition?.title);
+    head.append(el("h4", "", playTitle || text(place) || "来坐一会儿"));
     const cast = [visit.local?.name, visit.remote?.name].map(text).filter(Boolean);
     if (cast.length) head.append(el("p", "visits-play-cast", cast.join("　与　")));
     const occasion = text(visit.outing?.activity || visit.scene?.activity);
-    if (occasion && !notArrivedAtStop) {
+    if (playTitle && place) head.append(el("p", "visits-play-occasion", place));
+    if (occasion && !notArrivedAtStop && !playTitle) {
       head.append(el("p", "visits-play-occasion", occasion));
     }
     section.append(head);
@@ -664,6 +666,8 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
       const row = el("li", `visits-play-line ${voice ? "is-" + entry.side : "is-direction"}${sceneBreak}`);
       if (voice) {
         row.append(el("strong", "visits-play-speaker", entry.name || "来访者"));
+      } else if (entry.type === "intent" && entry.name) {
+        row.append(el("strong", "visits-play-speaker", `${entry.name}当时的打算`));
       }
       row.append(el("p", "", entry.text));
       list.append(row);

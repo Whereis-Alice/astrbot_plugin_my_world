@@ -21,6 +21,7 @@ _CALL = (
 _TURN = (
     "短剧的材料就是两人实际说过的话、各自行动或环境的确切变化。你只接眼前这一拍，不写整集。"
     "没定下活动时，提出一件马上有得玩的具体事。玩什么可以协商，两人的兴趣也可以不一样。"
+    "看scene_opening和confirmed_log里的环境变化。接它留下的选择，或按你的性格拒绝；不必照读场景说明。"
     "每次只做一个有分量的选择：给出新线索、真的动手、改变玩法、在对方没想到的地方停一下，或用一句话挑破她没明说的事。"
     "没有必要逐步演完拿起、看一看、确认看完。一次动作可包含你能连贯做完的小段；把下一步真正的选择留给朋友。"
     "访客也能先开口、发明玩法和拒绝已有方案；东道主不能给朋友指定反应或替她交出动作。"
@@ -64,11 +65,17 @@ def drama_materials(materials: dict, context: dict) -> dict:
         return result
     result.pop("reason", None)
     result.pop("recent_personal_practice", None)
-    logged = [row for row in materials.get("confirmed_log", []) if not row.get("earlier") and row.get("kind")
+    visit_log = materials.get("confirmed_log", [])
+    logged = [row for row in visit_log if not row.get("earlier") and row.get("kind")
               in {"say", "action_plan", "action_control", "event", "result", "outcome", "milestone"}]
     # The actual change and each person's voice are the useful context. Older
     # dialogue and bookkeeping cannot turn into a new instruction or topic.
-    result["confirmed_log"] = logged[-8:]
+    significant = [row for row in logged if row.get("kind") != "action_plan"]
+    recent = significant[-6:]
+    if materials.get("scene_opening") and not any(row["kind"] == "event" for row in recent):
+        result["scene_opening"] = materials["scene_opening"]
+    result["confirmed_log"] = [row for row in logged if row in recent or (row.get("kind") == "action_plan"
+                               and row in visit_log[-2:])]
     outing = result.get("outing")
     if isinstance(outing, dict):
         result["outing"] = {key: outing[key] for key in ("place", "activity", "origin_place", "travel_seconds")

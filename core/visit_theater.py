@@ -9,6 +9,7 @@ _DIALOGUE = {"say", "", None}
 _SETUP = {"arrival", "activity", "scene"}
 _UNSETTLED = re.compile(r"尚未|仍未|还没|未完成|未开始|没(?:有)?结清|待确认|仍在原位|保持原样|没有被碰动")
 _QUOTE = re.compile(r'“[^”]{3,}”|「[^」]{3,}」|"[^"\n]{3,}"')
+_HANDOFF = re.compile(r"你来|你先|换你|你按|你接|交给你|你试|你选|你决定|递给你|拿着")
 
 
 def _line(moment: dict) -> str:
@@ -24,7 +25,8 @@ def _phrases(value: str) -> set[str]:
     return {value[index:index + 3] for index in range(len(value) - 2)}
 
 
-def theater_moments(entries: list[dict], activity: str, *, staged: bool = False) -> list[dict]:
+def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
+                    edition_rows: list[int] | None = None) -> list[dict]:
     moments = []
     for entry in entries:
         kind = entry.get("kind")
@@ -38,6 +40,10 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False)
             part_type = "chronicle"
         elif staged and kind == "action_control" and entry["side"] in {"local", "remote"}:
             part_type = "chronicle"
+        elif edition_rows and kind in {"action", "action_plan"} and entry.get("seq") in edition_rows:
+            if entry["side"] not in {"local", "remote"}:
+                continue
+            part_type = "intent"
         else:
             continue
         parts = [part for part in entry["parts"] if part["type"] == part_type and len(part["text"]) <= 260]
@@ -92,6 +98,23 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False)
     # made together, carries more of the scene than a nearby recap.
     evidence = [(i, _phrases(_line(moments[i]))) for i in changes]
     selected_spoken = set(spoken)
+    if staged:
+        # Keep an invitation to act, the other person's reaction and the
+        # visible outcome together. Repeated summaries shouldn't displace them.
+        for index in reversed(spoken[1:-1]):
+            if not _HANDOFF.search(_line(moments[index])):
+                continue
+            reply = next((i for i in spoken if index < i and moments[i]["side"] != moments[index]["side"]), None)
+            result = next((i for i in results if reply is not None and reply <= i <= reply + 4), None)
+            if result is not None:
+                for beat in (index, reply, result):
+                    keep(beat)
+                break
+    if edition_rows:
+        references = set(edition_rows)
+        for index, row in enumerate(moments):
+            if row.get("seq") in references:
+                keep(index)
 
     def importance(index: int) -> tuple[int, int, int]:
         row = moments[index]
@@ -111,8 +134,9 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False)
         eligible.update(i for i, row in enumerate(moments) if row["kind"] == "action_control")
     if not eligible:
         eligible.update(i for i, row in enumerate(moments) if row["kind"] in _SETUP)
-    for index in sorted(eligible, key=importance, reverse=True):
-        keep(index)
+    if not edition_rows or len(chosen) < 4:
+        for index in sorted(eligible, key=importance, reverse=True):
+            keep(index)
 
     ordered = sorted(chosen)
     turn = next((i for i in events + results if len(ordered) > 3 and i in ordered[1:-1]), None)

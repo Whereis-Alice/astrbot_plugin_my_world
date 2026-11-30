@@ -77,6 +77,20 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(materials["confirmed_log"][0]["text"], "棋盘已经摆好了")
         self.assertEqual(materials["scene_rhythm"]["phase"], "opening")
 
+    async def test_director_uses_creator_and_does_not_get_either_personas_private_material(self):
+        creator = types.SimpleNamespace(generate=AsyncMock(return_value=LLMReply(
+            ok=True, text='{"event":"棋盘上少了一颗黑棋。","say":"替她开口"}')))
+        self.engine.creator_llm = creator
+        host = {**self.visit, "role": "host", "manual": True, "private": {"thought": "绝密心事"}}
+        self.assertEqual(await self.port.direct_scene(fixture.SESSION, "opening", self.visit), {})
+        self.assertEqual(await self.port.direct_scene(fixture.SESSION, "opening", host), {"event": "棋盘上少了一颗黑棋。"})
+        creator.generate.assert_awaited_once()
+        args = creator.generate.await_args.kwargs
+        self.assertNotIn(self.persona.text, args["system_prompt"])
+        self.assertNotIn("绝密心事", args["prompt"])
+        self.assertIn("棋盘已经摆好了", args["prompt"])
+        self.assertFalse(self.llm.calls)
+
     async def test_manual_proposal_can_follow_its_own_human_invitation(self):
         turn = {"session_id": fixture.SESSION, "started_at": self.clock.now()}
         self.engine.begin_native_turn(turn)

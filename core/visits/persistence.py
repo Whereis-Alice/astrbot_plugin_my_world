@@ -9,12 +9,13 @@ from typing import Any
 from astrbot.api import logger
 
 from .connections import WorldConnections
-from .protocol import RESERVED, TERMINAL, new_id, public_actor, clean_decision
+from .protocol import RESERVED, TERMINAL, new_id, public_actor, clean_decision, clean_theater_edition
 from .model_retry import valid_retry, visible_wait
 from .history_pages import LOG_PAGE_SIZE, ROUTE_PAGE_SIZE, extended_history, write_page
 from .record_cards import VisitRecordCards
 from .departure import departure_pending
 from .outings import CONTACT_LEASE_VERSION, QUIET_CLOCK_VERSION, outing_enabled
+from .theater import theater_cutoff
 
 KEY = "world_visits.v1"
 MAX_MEMORY_WORKERS = 2
@@ -112,8 +113,9 @@ class VisitJournal(VisitRecordCards, WorldConnections):
     def active(self, scope: str) -> dict[str, Any] | None:
         if not self.config.enabled or self._closed:
             return None
-        visit = next((v for v in self._state.get("visits", {}).values()
-                      if v["scope"] == scope and v["status"] in RESERVED), None)
+        now = self._now()
+        visit = next((v for v in self._state.get("visits", {}).values() if v["scope"] == scope and v["status"] in RESERVED
+                      and (theater_cutoff(v) or math.inf) > now), None)
         return copy.deepcopy(visit) if visit else None
 
     def touch(self, scope: str) -> None:
@@ -141,7 +143,7 @@ class VisitJournal(VisitRecordCards, WorldConnections):
             ended = visit.get("ended_at") if visit.get("status") in TERMINAL else end
             if not all(timestamp(value) for value in (arrived, expires, ended)):
                 continue
-            first, last = max(start, arrived), min(end, ended, expires)
+            first, last = max(start, arrived), min(end, ended, expires, theater_cutoff(visit) or math.inf)
             if last > first:
                 windows.append((first, last))
         merged = []
@@ -198,8 +200,9 @@ class VisitJournal(VisitRecordCards, WorldConnections):
         keys = ("id", "status", "created_at", "arrived_at", "expires_at", "scene", "scene_stage", "log",
                 "host_id", "guest_id", "next_actor", "next_at", "turns", "calls", "max_calls",
                 "turn_limit", "event_stage", "event_after", "end_reason", "ended_at", "intro",
-                "manual", "outing_version", "theater_version", "outing", "outing_offer", "action_plans", "budget_holds",
-                "outing_requests", "outing_requests_handled", "outing_request_turn", "shared_activity")
+                "manual", "outing_version", "theater_version", "director_version", "director_opened",
+                "outing", "outing_offer", "action_plans", "budget_holds",
+                "outing_requests", "outing_requests_handled", "outing_request_turn", "shared_activity", "theater_edition")
         result = {key: copy.deepcopy(visit[key]) for key in keys if key in visit}
         if outing_enabled(visit):
             result["contact_lease_version"] = CONTACT_LEASE_VERSION
@@ -244,6 +247,9 @@ class VisitJournal(VisitRecordCards, WorldConnections):
         if visit["status"] not in RESERVED:
             return {}
         now = self._now()
+        cutoff = theater_cutoff(visit)
+        if cutoff is not None and cutoff <= now:
+            return {"kind": "closing_wait", "reason": "已到收场时间，等待同步最后确认的经过", "next_at": 0}
         def timestamp(value):
             return value if type(value) in {int, float} and math.isfinite(value) and value > 0 else 0
         next_at = timestamp(visit.get("next_at"))
@@ -273,7 +279,8 @@ class VisitJournal(VisitRecordCards, WorldConnections):
         async with self._lock:
             visits = [self._visible(v) for v in self._state["visits"].values() if not scope or v["scope"] == scope]
             visits.sort(key=lambda row: row["created_at"], reverse=True)
-            current = next((v for v in visits if v["status"] in RESERVED), None)
+            current = next((v for v in visits if v["status"] in RESERVED
+                            and v["progress"].get("kind") != "closing_wait"), None)
             return {"enabled": self.config.enabled, "instance_id": self._state["instance_id"],
                     "listen_port": getattr(getattr(self, "transport", None), "bound_port", self.config.listen_port),
                     "public_url": self.config.public_url, "error": self.error,
@@ -316,6 +323,55 @@ class VisitJournal(VisitRecordCards, WorldConnections):
         else:
             visit.pop("end_pending", None)
         await self._save()
+
+    async def _prepare_theater_edition(self, visit_id: str) -> None:
+        """Try one optional edit before the first shared closing snapshot."""
+        direct = getattr(self.actor_port, "direct_scene", None)
+        if not callable(direct):
+            return
+        async with self._lock:
+            visit = self._state["visits"].get(visit_id)
+            if (self._closed or not visit or visit["role"] != "host" or visit["status"] != "completed"
+                    or not self.config.enabled or not visit.get("arrived_at")
+                    or not visit.get("director_opened") or visit.get("theater_edition_attempted")
+                    or (visit.get("end_pending") or {}).get("attempts", 0) != 0
+                    or len(visit["log"]) < 3):
+                return
+            snapshot = copy.deepcopy(visit)
+            visit["theater_edition_attempted"] = True
+            try:
+                await self._save()
+            except Exception:
+                visit.pop("theater_edition_attempted", None)
+                return
+        try:
+            async with asyncio.timeout(min(15, self.config.timeout_seconds)):
+                edition = await direct(snapshot["scope"], "edition", snapshot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        edition = clean_theater_edition(edition, snapshot["log"])
+        if not edition:
+            return
+        async with self._lock:
+            current = self._state["visits"].get(visit_id)
+            if (self._closed or not current or current.get("status") != "completed"
+                    or (current.get("end_pending") or {}).get("attempts", 0) != 0
+                    or current["log"][:len(snapshot["log"])] != snapshot["log"]):
+                return
+            current["theater_edition"] = edition
+            new_notice = not current.get("end_pending")
+            if new_notice:
+                # A guest's leave already got a terminal step receipt. Send
+                # the finished edition on the same authenticated end channel.
+                current["end_pending"] = {"attempts": 0, "next_at": self._now()}
+            try:
+                await self._save()
+            except Exception:
+                current.pop("theater_edition", None)
+                if new_notice:
+                    current.pop("end_pending", None)
 
     async def _start_memory(self, visit_id):
         """Keep at most two owned writes; each trip retains its original task."""

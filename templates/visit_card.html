@@ -66,11 +66,12 @@ body{font:16px/1.6 "Noto Sans CJK SC","Microsoft YaHei",sans-serif}
     {% else %}
       {% if not theater and entry.day and previous.day and entry.day != previous.day %}<div class="date-divider">{{ entry.day|e }}</div>{% endif %}
       {% set movement = entry.movement|default(1) %}
-      {% set direction = entry.category in ['chronicle', 'result'] %}
+      {% set direction = entry.category in ['chronicle', 'result'] or theater and entry.category == 'intent' %}
       <section class="entry {{ entry.side|e }} kind-{{ entry.kind_class|e }}{% if direction %} shared{% endif %}{% if theater and movement > previous.movement %} scene-break{% endif %}" data-seq="{{ entry.seq|e }}">
         {% if not theater %}<div class="time">{{ entry.time|e }}{% if entry.day %}<small>{{ entry.day|e }}</small>{% endif %}</div>{% endif %}
         <div class="entry-body">
           {% if not direction %}<div class="speaker">{{ entry.speaker|e }}</div>
+          {% elif theater and entry.category == 'intent' %}<div class="tag">{{ entry.speaker|e }}当时的打算</div>
           {% elif not theater %}<div class="tag">{{ entry.tag|e }}</div>{% endif %}
           {% for part in entry.parts %}<p class="part {{ part.type|e }}">{% if not theater and part.label and not direction %}<span class="part-label">{{ part.label|e }}</span>{% endif %}{{ part.text|e }}</p>{% endfor %}
         </div>

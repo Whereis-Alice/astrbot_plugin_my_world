@@ -650,6 +650,8 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
                 if next_at < now:
                     # 落后太多（宿主机卡顿 / 长时间睡眠）就重新对齐，别追赶
                     next_at = now + self.tick_interval
+                if self.visits.config.enabled:
+                    await self.visits.close_due_scenes()
                 await self.engine.tick()
                 if self.visits.config.enabled:
                     self.engine.queue_background("world_visits", self._tick_visits)

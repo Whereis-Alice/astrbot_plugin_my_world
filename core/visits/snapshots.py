@@ -11,6 +11,7 @@ from .history_pages import extended_history, expand_snapshot
 from .activities import apply_action_control, validate_shared_activity
 from .departure import validate_departure_snapshot
 from .theater import THEATER_VERSION, theater_enabled
+from .director import DIRECTOR_VERSION, director_enabled
 
 
 def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) -> dict:
@@ -37,6 +38,15 @@ def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) ->
             raise ValueError("短剧场景版本无效")
     elif theater_enabled(visit) and visit["status"] != "inviting":
         raise ValueError("已经确认的短剧场景版本不能更改")
+    if "director_version" in remote:
+        if (not theater_enabled(visit) or not director_enabled(visit)
+                or type(remote["director_version"]) is not int or remote["director_version"] != DIRECTOR_VERSION
+                or type(remote.get("director_opened")) is not bool):
+            raise ValueError("场面导演快照无效")
+        if visit["role"] == "guest" and visit.get("director_opened") and not remote["director_opened"]:
+            raise ValueError("已经确认的开场不能回退")
+    elif ("director_opened" in remote or director_enabled(visit) and visit["status"] != "inviting"):
+        raise ValueError("已经确认的场面导演版本不能更改")
     for name, lower in (("max_calls", 2), ("turn_limit", 1)):
         if name in remote and (type(remote[name]) is not int or not lower <= remote[name] <= visit[name]):
             raise ValueError("旅程预算无效")

@@ -154,6 +154,24 @@ def test_short_play_keeps_words_that_the_other_character_chose():
     assert picked[-1] == lines[-1][2]
 
 
+def test_director_edition_keeps_both_sides_and_action_plan_is_not_a_result():
+    rows = [
+        {"seq": 1, "actor_id": "home:isla", "kind": "event", "text": "兔耳灯按不亮。"},
+        {"seq": 2, "actor_id": "away:alice", "kind": "say", "text": "我塞回去，你来按。"},
+        {"seq": 3, "actor_id": "home:isla", "kind": "action_plan", "text": "按住兔耳灯的开关。"},
+        {"seq": 4, "actor_id": "home:isla", "kind": "say", "text": "……是反的。我认。"},
+        {"seq": 5, "actor_id": "home:isla", "kind": "milestone", "text": "暖黄的光落在两只杯口。"},
+        {"seq": 6, "actor_id": "away:alice", "kind": "say", "text": "你别让它再睡反了。"},
+    ]
+    source = visit(rows, theater_version=1, theater_edition={"title": "没睡对方向的灯", "rows": [2, 3, 4]})
+    page = build_visit_card_pages(source, compact=True)[0]
+    excerpt = visit_theater_excerpt(source)
+    assert page["title"] == "没睡对方向的灯"
+    assert [row["text"] for row in excerpt] == [row["text"] for row in rows]
+    assert excerpt[2]["type"] == "intent"
+    assert "艾拉当时的打算" in render_visit_card_html(page)
+
+
 def test_ongoing_and_unaccepted_offers_cannot_be_presented_as_a_shared_trip():
     assert build_visit_card_pages(visit(status="active")) == []
     assert build_visit_card_pages(visit(status=["completed"])) == []

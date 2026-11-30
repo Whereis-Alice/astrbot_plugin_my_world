@@ -21,6 +21,7 @@ from .departure import validate_farewell
 from .outings import (CONTACT_LEASE_VERSION, QUIET_CLOCK_VERSION, confirmed_progress_lease_limit, outing_enabled,
                      validate_contact_lease_version, validate_quiet_clock_version)
 from .theater import THEATER_VERSION
+from .director import DIRECTOR_VERSION
 
 
 class VisitService(VisitFlow, VisitJournal):
@@ -29,6 +30,7 @@ class VisitService(VisitFlow, VisitJournal):
         super().__init__(db, config, actor_port, clock or time.time, rng or random.random)
         self.transport = VisitTransport(self.receive, config)
         self._tick_lock = asyncio.Lock()
+        self._director_inflight: set[str] = set()
         self.error = config.error
 
     async def start(self) -> None:
@@ -318,6 +320,9 @@ class VisitService(VisitFlow, VisitJournal):
             theater_version = payload.get("theater_version", 0)
             if type(theater_version) is not int or theater_version not in {0, THEATER_VERSION}:
                 raise ValueError("短剧场景版本无效")
+            director_version = payload.get("director_version", 0)
+            if type(director_version) is not int or director_version not in {0, DIRECTOR_VERSION}:
+                raise ValueError("场面导演版本无效")
             if self._settlement_backlog_full(peer["scope"]):
                 reason = "我想先把前面的几件事收好，稍后再约"
                 return {"declined": True, "reason": reason,
@@ -338,6 +343,9 @@ class VisitService(VisitFlow, VisitJournal):
             visit["manual"], visit["outing_version"] = manual, outing_version
             if not outing_version or theater_version != THEATER_VERSION:
                 visit.pop("theater_version", None)
+            if not visit.get("theater_version") or director_version != DIRECTOR_VERSION:
+                visit.pop("director_version", None)
+                visit.pop("director_opened", None)
             for name, upper in (("max_calls", self.config.max_calls), ("turn_limit", self.config.turns_per_actor)):
                 value = payload.get(name)
                 if type(value) is not int or not (2 if name == "max_calls" else 1) <= value <= 20:
@@ -365,6 +373,7 @@ class VisitService(VisitFlow, VisitJournal):
                         or not isinstance(invitation.get("text"), str) or len(invitation["text"]) > 500):
                     raise ValueError("邀请来源无效")
                 visit["log"] = [copy.deepcopy(invitation)]
+            await self._close_due_scenes_locked(peer["scope"])
             current = self.active(peer["scope"])
             if current:
                 # Crossing proposals must settle on the same invitation on both

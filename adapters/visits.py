@@ -35,6 +35,7 @@ from ..core.visits.theater import theater_context, theater_enabled, theater_paus
 from ..core.background_budget import capture_background_admission
 from ..core.planner import same_plan
 from .visit_cards import VisitCardActorMixin
+from .visit_director import director_choice, director_prompt
 from .visit_drama import drama_materials, drama_rules
 
 _CONVERSATION_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
@@ -401,6 +402,37 @@ class VisitActorPort(VisitCardActorMixin):
                     break
         return result
 
+    async def direct_scene(self, scope: str, stage: str, visit: dict) -> dict[str, Any]:
+        """Give the director an isolated, public-only view of the host scene."""
+        if stage not in {"opening", "turn", "edition"} or visit.get("role") != "host":
+            return {}
+        engine = self.engine
+        if engine.state_key(scope) != scope or not engine.is_enabled(scope):
+            return {}
+        with engine.config_scope(scope):
+            expected = visit.get("local") or {}
+            local = await self.describe(scope)
+            if any(local[key] != expected.get(key) for key in ("actor_id", "persona_key")):
+                return {}
+
+            def guard():
+                if (self.engine is not engine or not self.plugin.enabled or getattr(self.plugin, "retired", False)
+                        or engine.state_key(scope) != scope or not engine.is_enabled(scope)):
+                    raise VisitDecisionError("identity", request_started=False)
+
+            outing = visit.get("outing") or {}
+            rules, materials = director_prompt(stage, visit, place=_text(outing.get("place") or local["place"], 80),
+                                               shared=activity_context(visit, engine._now()))
+            with model_context("world_visit", "相见小剧场：" + stage, scope):
+                reply = await engine._budgeted_generate(engine.creator_llm, session_id=scope,
+                    system_prompt=rules, prompt=json.dumps(materials, ensure_ascii=False),
+                    max_tokens=640, _visit_manual=visit.get("manual") is True, _request_guard=guard)
+            guard()
+            latest = await self.describe(scope)
+            if any(latest[key] != local[key] for key in ("actor_id", "persona_key")) or not reply or not reply.ok:
+                return {}
+            return director_choice(stage, reply.text, materials)
+
     async def decide(self, scope: str, phase: str, visit: dict) -> dict[str, Any]:
         if phase not in {"propose", "receive", "turn", "scene", "finish", "departure"}:
             raise ValueError("未知串门阶段")
@@ -572,6 +604,10 @@ class VisitActorPort(VisitCardActorMixin):
                 materials["failed_unexecuted_choice"] = failed
             if staged:
                 rhythm = theater_context(visit, reviewed_at)
+                if phase == "turn":
+                    event = next((row.get("text") for row in reversed(visit.get("log", []))
+                                  if row.get("kind") == "event"), None)
+                    materials["scene_opening"] = _text(event, 240)
                 materials = drama_materials(materials, rhythm)
                 rules = drama_rules(phase, rhythm)
             else:
