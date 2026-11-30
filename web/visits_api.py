@@ -7,6 +7,8 @@ from typing import Any
 
 from astrbot.api.web import error_response, file_response, json_response, request
 
+from ..core.visit_card import build_visit_card_pages, render_visit_card_html
+
 
 def _public(value: Any) -> Any:
     """Keep pairing credentials out of ordinary editor responses."""
@@ -186,6 +188,7 @@ def register_visit_apis(plugin: Any, plugin_id: str) -> None:
         "visits/refresh": ("POST", "刷新友邻可见的角色"),
         "visits/invite": ("POST", "提出串门邀请"),
         "visits/record": ("POST", "读取本生活相见记录的更早经过"),
+        "visits/theater-html": ("GET", "下载可离线打开的相见剧本"),
         "visits/card-export": ("POST", "生成单条相见记录卡片，仅供预览下载"),
         "visits/card-export-status": ("GET", "查看相见卡片生成进度"),
         "visits/card-export-page": ("GET", "预览相见卡片单页"),
@@ -230,6 +233,15 @@ def register_visit_apis(plugin: Any, plugin_id: str) -> None:
                 result = _save_record_card_settings(plugin, payload)
             elif endpoint == "visits/card-status-settings":
                 result = _save_card_status_settings(plugin, payload)
+            elif endpoint == "visits/theater-html":
+                scope = _scope(plugin, payload)
+                visit_id = _text(payload, "visit_id", limit=200, required=True)
+                snapshot = await service.record_card_snapshot(scope, visit_id)
+                with plugin.engine.config_scope(scope):
+                    pages = build_visit_card_pages(snapshot, timezone=plugin.engine.world.timezone, compact=True)
+                if not pages or not pages[0]["theater"]:
+                    raise ValueError("这次没有成行，无法生成相见剧本")
+                result = {"html": render_visit_card_html(pages[0]), "filename": "相见剧本.html"}
             elif endpoint.startswith("visits/card-export"):
                 scope = _scope(plugin, payload)
                 visit_id = _text(payload, "visit_id", limit=200, required=True)

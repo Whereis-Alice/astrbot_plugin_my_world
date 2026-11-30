@@ -10,7 +10,7 @@ from .protocol import RESERVED, TERMINAL, clean_decision, clean_scene, new_id, p
 from .activities import (record_action, advance_activity, apply_scene_update,
                          apply_action_control, next_activity_due, activity_context, action_capacity)
 from .history_pages import LOG_PAGE_SIZE, read_page
-from .outings import (CHECKPOINT_LEASE_SECONDS, PROGRESS_LOG_KINDS, activity_waiting, begin_activity,
+from .outings import (CHECKPOINT_LEASE_SECONDS, activity_waiting, begin_activity, contact_progress,
                      confirmed_progress_lease_limit, outing_enabled, pause_activity,
                      pending_outing_requests, activity_offer, renew_contact_lease, valid_quiet_action_ids,
                      quiet_clock_enabled, quiet_deadline, QUIET_CLOCK_VERSION)
@@ -24,6 +24,8 @@ from .ports import VisitStateError, describe_local
 from .cancellation import candidate_commit_lock, preserve_cancelled_candidate
 from .departure import VisitDeparture
 from .intent import retain_activity_intent
+from .theater import (SCENE_SECONDS, THEATER_VERSION, theater_deadline, theater_end,
+                      theater_enabled, theater_pause_default)
 
 
 class VisitFlow(VisitDeparture, VisitRhythm):
@@ -433,7 +435,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         own = self._state["instance_id"] + ":" + local["actor_id"]
         host, guest = (own, peer["id"]) if role == "host" else (peer["id"], own)
         duration = (self.config.outing_duration_minutes if self.config.outings_enabled else self.config.duration_minutes) * 60
-        return {"id": visit_id, "scope": scope, "role": role, "local": copy.deepcopy(local),
+        visit = {"id": visit_id, "scope": scope, "role": role, "local": copy.deepcopy(local),
                 "connection_id": peer.get("connection_id", peer["actor"]["instance_id"]),
                 "remote": copy.deepcopy(peer["actor"]), "reason": str(reason)[:300],
                 "status": "inviting", "automatic": automatic, "manual": False,
@@ -443,6 +445,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 "turns": {host: 0, guest: 0}, "calls": {host: 0, guest: 0},
                 "max_calls": self.config.max_calls, "turn_limit": self.config.turns_per_actor,
                 "next_actor": guest, "next_at": self._now(), "event_stage": "none"}
+        if self.config.outings_enabled and self.config.theater_enabled:
+            visit["theater_version"] = THEATER_VERSION
+        return visit
 
     async def _decide(self, visit_id, phase):
         async with self._lock:
@@ -551,10 +556,12 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                             raise VisitDecisionError("life_busy", request_started=False, candidate=candidate)
                         else:
                             raw = candidate
-                    result = clean_decision(raw)
+                    result = clean_decision(raw, default_pause=theater_pause_default(snapshot, raw)
+                                            if isinstance(raw, dict) else 5)
                     return_due = ((snapshot.get("outing") or {}).get("return_agreed")
                                   and snapshot["outing"]["until"] <= self._now())
-                    check_choice = phase == "turn" or phase == "receive" and snapshot["role"] == "host" and result.get("accept")
+                    check_choice = (phase == "turn" or snapshot["role"] == "host" and result.get("accept")
+                                    and (phase == "receive" or phase == "propose" and theater_enabled(snapshot)))
                     issue = self._shared_choice_issue(snapshot, result, self._now()) if check_choice and not return_due else ""
                     if issue:
                         self._record_decision_issue(snapshot, phase, issue)
@@ -851,11 +858,18 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         return self._visible(visit)
 
     async def _complete_outing_if_due(self, visit):
-        """Execute both previously confirmed farewells at the agreed shared clock."""
+        """Close at the shared return time or finish a bounded theater scene."""
         outing = visit.get("outing") or {}
-        if (not outing_enabled(visit) or visit["status"] != "active" or not outing.get("return_agreed")
-                or outing["until"] > self._now()):
+        if not outing_enabled(visit) or visit["status"] != "active":
             return False
+        now = self._now()
+        if not outing.get("return_agreed") or outing["until"] > now:
+            ended_at = theater_end(visit, now)
+            if ended_at is None:
+                return False
+            self._advance_shared_clock(visit)
+            await self._finish(visit, "completed", "这回先到这里", ended_at=ended_at)
+            return True
         shared = visit.get("shared_activity") or {}
         if visit["role"] == "guest" and (outing.get("travel_seconds") or shared.get("action_steps") or shared.get("milestones")):
             # Return on the agreed clock, then obtain the host's final log.
@@ -937,6 +951,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 visit["proposal_stage"] = "prepared"
                 if outing_enabled(visit):
                     visit["proposal_offer"]["duration"] = self.config.outing_duration_minutes * 60
+                if theater_enabled(visit):
+                    visit["proposal_offer"]["theater_version"] = THEATER_VERSION
                 visit["proposal_cursor"] = self._decision_cursor(visit, "propose")
                 await self._save()
             if visit.get("proposal_stage") != "prepared":
@@ -972,6 +988,8 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                     offered = reply.get("visit") or {}
                     if visit.get("outing_version") == 1 and offered.get("outing_version") != 1:
                         visit["outing_version"] = 0
+                    if offered.get("theater_version") != THEATER_VERSION:
+                        visit.pop("theater_version", None)
                     visit["max_calls"] = min(visit["max_calls"], offered.get("max_calls", visit["max_calls"]))
                     visit["turn_limit"] = min(visit["turn_limit"], offered.get("turn_limit", visit["turn_limit"]))
                     visit["expires_at"] = min(visit["expires_at"], offered.get("expires_at", visit["expires_at"]))
@@ -1298,6 +1316,11 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         offer = activity_offer(visit, result, now) if actor == visit["host_id"] else {}
         new_plan = bool(actor == visit["host_id"] and offer
                         or actor == visit["guest_id"] and visit.get("outing_offer") and result.get("outing_accept"))
+        if theater_enabled(visit) and new_plan:
+            deadline = min(theater_deadline(visit) or now + SCENE_SECONDS, visit["expires_at"])
+            offered = offer or visit["outing_offer"]
+            if now + offered["minutes"] * 60 + offered.get("travel_seconds", 0) > deadline:
+                return "theater_time"
         if not visit.get("outing") and not new_plan:
             return "action_references" if any(result.get(key) for key in ("action_control", "scene_update", "action_step")) else ""
         advance_activity(trial, now)
@@ -1391,9 +1414,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         if not outing_enabled(visit):
             self._commit_turn(visit, sender, result, now)
             return
-        if (visit["expires_at"] <= now
-                or (visit.get("outing") or {}).get("return_agreed")
-                    and visit["outing"]["until"] <= now):
+        outing = visit.get("outing") or {}
+        if (visit["expires_at"] <= now or outing.get("return_agreed") and outing["until"] <= now
+                or theater_end(visit, now) is not None):
             raise ValueError("本次相处已经到期，迟到的新回合不能延长停留")
         trial = copy.deepcopy(visit)
         original_role = trial["role"]
@@ -1405,8 +1428,7 @@ class VisitFlow(VisitDeparture, VisitRhythm):
         self._commit_turn(trial, sender, result, now)
         for row in trial["log"][first_log:]:
             row["at"] = now
-        if not result.get("leave") and any(row.get("kind") in PROGRESS_LOG_KINDS
-                                           for row in trial["log"][first_log:]):
+        if not result.get("leave") and any(contact_progress(trial, row) for row in trial["log"][first_log:]):
             renew_contact_lease(trial, now)
         outing = trial.get("outing") or {}
         if (sender == trial["guest_id"] and outing.get("quiet_clock_version") == QUIET_CLOCK_VERSION
@@ -1516,7 +1538,9 @@ class VisitFlow(VisitDeparture, VisitRhythm):
                 # the friend to invent another line. Preserve our chosen next
                 # attention and the action clocks we actually observed.
                 outing = visit.get("outing") or {}
-                limit = min(visit["expires_at"], outing["until"]) if outing.get("return_agreed") else visit["expires_at"]
+                limit = min(visit["expires_at"], theater_deadline(visit) or math.inf)
+                if outing.get("return_agreed"):
+                    limit = min(limit, outing["until"])
                 until = min(limit, now + max(self.config.poll_seconds, result.get("pause_minutes", 5) * 60))
                 visit["next_actor"] = visit["host_id"]
                 visit["attention_wait"] = {"at": now, "until": until,

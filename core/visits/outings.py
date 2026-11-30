@@ -7,12 +7,19 @@ import unicodedata
 
 from .protocol import ID, clean_outing_offer
 from .activities import begin_shared_activity
+from .theater import theater_enabled, theater_material_progress
 
 OUTING_VERSION = 1
 CHECKPOINT_LEASE_SECONDS = 3600
 CONTACT_LEASE_VERSION = 1
 QUIET_CLOCK_VERSION = 2
 PROGRESS_LOG_KINDS = frozenset({"say", "action_plan", "action_control", "milestone", "experience", "result"})
+
+
+def contact_progress(visit: dict, row: dict) -> bool:
+    if theater_enabled(visit):
+        return theater_material_progress(row)
+    return row.get("kind") in PROGRESS_LOG_KINDS
 
 
 def outing_enabled(visit: dict) -> bool:
@@ -79,7 +86,7 @@ def confirmed_progress_lease_limit(visit: dict, remote: dict, *, now: float | No
     stamps = []
     for row in logs[len(previous):]:
         if (not isinstance(row, dict) or row.get("actor_id") not in actors
-                or row.get("kind") not in PROGRESS_LOG_KINDS
+                or not contact_progress(visit, row)
                 or not isinstance(row.get("text"), str) or not row["text"].strip()):
             continue
         at = row.get("at")

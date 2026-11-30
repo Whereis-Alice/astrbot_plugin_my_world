@@ -641,24 +641,61 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
   }
   function theaterPreview(visit) {
     if (!Array.isArray(visit.theater) || !visit.theater.length) return null;
+    const text = value => typeof value === "string" ? value.trim() : "";
     const section = el("section", "visits-theater");
-    section.append(el("h4", "", "相见小剧场"));
-    const list = el("ol", "visits-transcript");
+    const head = el("header", "visits-play-head");
+    head.append(el("p", "visits-play-label", "相见小剧场"));
+    const notArrivedAtStop = Number(visit.outing?.started_at) > Number(visit.ended_at);
+    const place = notArrivedAtStop ? visit.outing?.origin_place : visit.outing?.place || visit.scene?.place;
+    head.append(el("h4", "", text(place) || "来坐一会儿"));
+    const cast = [visit.local?.name, visit.remote?.name].map(text).filter(Boolean);
+    if (cast.length) head.append(el("p", "visits-play-cast", cast.join("　与　")));
+    const occasion = text(visit.outing?.activity || visit.scene?.activity);
+    if (occasion && !notArrivedAtStop) {
+      head.append(el("p", "visits-play-occasion", occasion));
+    }
+    section.append(head);
+    const list = el("ol", "visits-play-script");
+    let movement = 1;
     for (const entry of visit.theater) {
       const voice = entry.type === "speech" && ["local", "remote"].includes(entry.side);
-      const row = el("li", `visits-moment ${voice ? "is-" + entry.side : "is-shared"}`);
-      const body = el("div", `visits-moment-body${voice ? "" : " visits-chronicle-body"}`);
+      const beat = Number(entry.movement) || movement;
+      const sceneBreak = beat > movement ? " starts-beat" : "";
+      const row = el("li", `visits-play-line ${voice ? "is-" + entry.side : "is-direction"}${sceneBreak}`);
       if (voice) {
-        const head = el("div", "visits-log-head");
-        head.append(el("strong", "", entry.name || "来访者"));
-        body.append(head);
+        row.append(el("strong", "visits-play-speaker", entry.name || "来访者"));
       }
-      body.append(el("p", voice ? "visits-log-say" : entry.type === "result"
-        ? "visits-log-result" : "visits-log-chronicle", entry.text));
-      row.append(body);
+      row.append(el("p", "", entry.text));
       list.append(row);
+      movement = Math.max(movement, beat);
     }
     section.append(list);
+    const footer = el("footer", "visits-play-footer");
+    const save = el("button", "ghost small", "下载剧本 HTML");
+    save.type = "button";
+    save.onclick = async () => {
+      const session = getSession();
+      save.disabled = true;
+      try {
+        const result = await apiGet("visits/theater-html", {session, visit_id: visit.id});
+        if (session !== getSession() || !section.isConnected) return;
+        if (typeof result.html !== "string" || !result.html) throw new Error("暂时没有可下载的剧本");
+        const url = URL.createObjectURL(new Blob([result.html], {type: "text/html;charset=utf-8"}));
+        const link = el("a");
+        link.href = url;
+        link.download = result.filename || "相见剧本.html";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        if (session === getSession()) toast(error.message || "下载剧本失败");
+      } finally {
+        save.disabled = false;
+      }
+    };
+    footer.append(save);
+    section.append(footer);
     return section;
   }
   function visitCard(visit, live = false, diagnostic = false, expanded = false) {

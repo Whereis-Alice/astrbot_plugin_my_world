@@ -334,7 +334,7 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
         # the selected exchange carry the occasion, besides travel notices.
         if len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        rows = theater_moments(rows, activity)
+        rows = theater_moments(rows, activity, staged=visit.get("theater_version") == 1)
         if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
             base["end_reason"] = ""
     if not rows:
@@ -360,5 +360,5 @@ def visit_theater_excerpt(visit: dict) -> list[dict]:
     if not pages or not pages[0]["theater"]:
         return []
     return [{"type": row["category"], "side": row["side"], "name": row.get("speaker", ""),
-             "kind": row["kind"], "text": row["parts"][0]["text"]}
+             "kind": row["kind"], "text": row["parts"][0]["text"], "movement": row.get("movement", 1)}
             for row in pages[0]["entries"] if row["kind"] != "empty"]

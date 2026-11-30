@@ -152,7 +152,7 @@ class CardAdapterTests(unittest.IsolatedAsyncioTestCase):
         with Image.open(path) as result:
             self.assertEqual(result.width, cards.CARD_WIDTH)
             self.assertGreater(result.height, 1000)
-            self.assertEqual(result.getpixel((0, 0)), (39, 43, 72))
+            self.assertEqual(result.getpixel((0, 0)), (58, 41, 95))
         renderer.release(refs)
         self.assertFalse(path.exists())
 

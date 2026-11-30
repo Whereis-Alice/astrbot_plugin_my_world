@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from unittest.mock import AsyncMock
 
 from core.model_calls import model_context
 from core.ports import LLMReply
@@ -63,6 +64,18 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         third = await self.port.describe(fixture.SESSION)
         self.assertEqual(first["actor_id"], third["actor_id"])
         self.assertNotEqual(first["persona_key"], third["persona_key"])
+
+    async def test_theater_uses_fresh_context_and_the_participants_confirmed_lines(self):
+        self.port._past_visits = AsyncMock(return_value=["再次检查同一道压痕"])
+        staged = {**self.visit, "theater_version": 1, "outing_version": 1}
+        await self.port.decide(fixture.SESSION, "turn", staged)
+        self.port._past_visits.assert_not_awaited()
+        call = self.llm.calls[-1]
+        materials = json.loads(call["prompt"])
+        self.assertNotIn("previous_visits", materials)
+        self.assertNotIn("reason", materials)
+        self.assertEqual(materials["confirmed_log"][0]["text"], "棋盘已经摆好了")
+        self.assertEqual(materials["scene_rhythm"]["phase"], "opening")
 
     async def test_manual_proposal_can_follow_its_own_human_invitation(self):
         turn = {"session_id": fixture.SESSION, "started_at": self.clock.now()}

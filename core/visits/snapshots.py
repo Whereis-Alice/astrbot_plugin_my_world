@@ -10,6 +10,7 @@ from .outings import (CHECKPOINT_LEASE_SECONDS, confirmed_progress_lease_limit, 
 from .history_pages import extended_history, expand_snapshot
 from .activities import apply_action_control, validate_shared_activity
 from .departure import validate_departure_snapshot
+from .theater import THEATER_VERSION, theater_enabled
 
 
 def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) -> dict:
@@ -30,6 +31,12 @@ def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) ->
         raise ValueError("人工安排标记不一致")
     if outing_enabled(visit) and (type(remote.get("outing_version")) is not int or remote["outing_version"] != 1):
         raise ValueError("共同活动版本不一致")
+    if "theater_version" in remote:
+        if (type(remote["theater_version"]) is not int or remote["theater_version"] != THEATER_VERSION
+                or not theater_enabled(visit)):
+            raise ValueError("短剧场景版本无效")
+    elif theater_enabled(visit) and visit["status"] != "inviting":
+        raise ValueError("已经确认的短剧场景版本不能更改")
     for name, lower in (("max_calls", 2), ("turn_limit", 1)):
         if name in remote and (type(remote[name]) is not int or not lower <= remote[name] <= visit[name]):
             raise ValueError("旅程预算无效")

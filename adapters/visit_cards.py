@@ -40,7 +40,7 @@ def _local_endpoint(value: str) -> bool:
 
 def _page_text(page: dict) -> str:
     """A complete readable fallback, with the same evidence labels as the card."""
-    lines = ["小世界 · 相见札记", page["title"],
+    lines = ["相见小剧场 · 小世界", page["title"],
              f"{page['local_name']} 与 {page['remote_name']}",
              f"{page['date']}　{page['interval']}"]
     for entry in page["entries"]:
@@ -49,10 +49,16 @@ def _page_text(page: dict) -> str:
             for stop in entry["stops"]:
                 lines.append(f"{stop['index']}. {stop['place']} · {stop['activity']}")
             continue
-        label = entry.get("tag") if entry["category"] in {"chronicle", "result"} else entry.get("speaker")
-        lines.append("\n" + " · ".join(str(value) for value in (label, entry.get("time")) if value))
+        direction = entry["category"] in {"chronicle", "result"}
+        label = entry.get("tag") if direction else entry.get("speaker")
+        if page.get("theater"):
+            label = "" if direction else label
+        else:
+            label = " · ".join(str(value) for value in (label, entry.get("time")) if value)
+        if label:
+            lines.append(label)
         for part in entry["parts"]:
-            lines.append((part["label"] + "：" if part["label"] else "") + part["text"])
+            lines.append((part["label"] + "：" if part["label"] and not page.get("theater") else "") + part["text"])
     if page["last"]:
         lines.extend(["\n" + page["status"], page["end_reason"]])
     return "\n\n".join(lines)
@@ -87,10 +93,13 @@ def _draw_plain_card(page: dict, target: Path) -> str:
     except AttributeError:
         left, top, right, bottom = font.getbbox("Ag国")
         line_height = bottom - top + 10
-    with Image.new("RGB", (CARD_WIDTH, margin * 2 + line_height * len(rows)), "#272b48") as image:
+    with Image.new("RGB", (CARD_WIDTH, margin * 2 + line_height * len(rows)), "#fcf8ed") as image:
         draw = ImageDraw.Draw(image)
+        for left in range(0, CARD_WIDTH, 8):
+            draw.rectangle((left, 0, left + 3, 3), fill="#3a295f")
+            draw.rectangle((left + 4, 4, left + 7, 7), fill="#3a295f")
         for index, line in enumerate(rows):
-            draw.text((margin, margin + index * line_height), line, fill="#f1edff", font=font)
+            draw.text((margin, margin + index * line_height), line, fill="#2c2146", font=font)
         image.save(target, "PNG")
     return target.resolve().as_uri()
 

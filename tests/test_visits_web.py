@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import importlib.util
 from pathlib import Path
 import types
@@ -11,7 +12,10 @@ from unittest.mock import AsyncMock, patch
 from tests import fake_astrbot
 
 fake_astrbot.install()
-spec = importlib.util.spec_from_file_location("visits_editor_under_test", Path(__file__).parents[1] / "web" / "visits_api.py")
+from tests.test_visits_actor import package  # noqa: E402
+
+spec = importlib.util.spec_from_file_location(package.__name__ + ".web.visits_api",
+                                              Path(__file__).parents[1] / "web" / "visits_api.py")
 assert spec and spec.loader
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
@@ -21,7 +25,7 @@ class VisitEditorApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.service = types.SimpleNamespace(**{name: AsyncMock(return_value={"ok": True}) for name in
             ("global_overview", "create_pair_code", "pair_world", "remove_connection", "set_enabled_scopes",
-             "refresh_connection", "invite", "public_record", "return_home")})
+             "refresh_connection", "invite", "public_record", "return_home", "record_card_snapshot")})
         self.service.global_overview.return_value = {
             "enabled": True, "peers": [{"id": "friend", "secret": "hidden"}],
             "connections": [{"id": "server", "actors": [{"id": "friend", "private_key": "hidden"}]}],
@@ -95,6 +99,21 @@ class VisitEditorApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status_code"], 400)
         self.service.public_record.assert_not_awaited()
 
+    async def test_html_export_reads_public_record_and_escapes_the_dialogue(self):
+        self.plugin.engine.config_scope = lambda _: nullcontext()
+        self.plugin.engine.world = types.SimpleNamespace(timezone="Asia/Shanghai")
+        self.service.record_card_snapshot.return_value = {
+            "status": "completed", "arrived_at": 1793657400, "ended_at": 1793660400,
+            "local": {"id": "me", "name": "艾拉"}, "remote": {"id": "friend", "name": "朋友"},
+            "log": [{"kind": "say", "actor_id": "me", "text": "<script>台词</script>"}],
+        }
+        result = await self.call("visits/theater-html", visit_id="met")
+        self.service.record_card_snapshot.assert_awaited_once_with("shared-life", "met")
+        self.assertEqual(result["status_code"], 200)
+        self.assertEqual(result["data"]["filename"], "相见剧本.html")
+        self.assertIn("&lt;script&gt;台词&lt;/script&gt;", result["data"]["html"])
+        self.assertNotIn("<script>", result["data"]["html"])
+
     async def test_only_pair_code_endpoint_returns_pairing_credential(self):
         result = await self.call("visits/pair-code")
         self.assertEqual(result["data"]["code"], "one-use-code")
@@ -120,8 +139,8 @@ class VisitEditorApiTests(unittest.IsolatedAsyncioTestCase):
         self.service.pair_world.assert_not_awaited()
 
     async def test_handlers_bind_their_own_operations_and_are_owned(self):
-        self.assertEqual(len(self.routes), 15)
-        self.assertEqual(len(self.plugin._web_api_handlers), 15)
+        self.assertEqual(len(self.routes), 16)
+        self.assertEqual(len(self.plugin._web_api_handlers), 16)
         await self.call("visits/remove", connection_id="server")
         await self.call("visits/return")
         self.service.remove_connection.assert_awaited_once_with("server")

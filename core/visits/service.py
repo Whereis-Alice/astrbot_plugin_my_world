@@ -20,6 +20,7 @@ from .model_retry import clear_state_read
 from .departure import validate_farewell
 from .outings import (CONTACT_LEASE_VERSION, QUIET_CLOCK_VERSION, confirmed_progress_lease_limit, outing_enabled,
                      validate_contact_lease_version, validate_quiet_clock_version)
+from .theater import THEATER_VERSION
 
 
 class VisitService(VisitFlow, VisitJournal):
@@ -314,6 +315,9 @@ class VisitService(VisitFlow, VisitJournal):
             if type(requested_version) is not int or requested_version not in {0, 1}:
                 raise ValueError("共同游玩版本无效")
             outing_version = 1 if getattr(self.config, "outings_enabled", False) and requested_version == 1 else 0
+            theater_version = payload.get("theater_version", 0)
+            if type(theater_version) is not int or theater_version not in {0, THEATER_VERSION}:
+                raise ValueError("短剧场景版本无效")
             if self._settlement_backlog_full(peer["scope"]):
                 reason = "我想先把前面的几件事收好，稍后再约"
                 return {"declined": True, "reason": reason,
@@ -332,6 +336,8 @@ class VisitService(VisitFlow, VisitJournal):
                             "contact": {"kind": "contact_status", "text": reason}}
             visit = self._new_visit(peer["scope"], peer, local, visit_id, role, payload.get("reason", ""), False)
             visit["manual"], visit["outing_version"] = manual, outing_version
+            if not outing_version or theater_version != THEATER_VERSION:
+                visit.pop("theater_version", None)
             for name, upper in (("max_calls", self.config.max_calls), ("turn_limit", self.config.turns_per_actor)):
                 value = payload.get(name)
                 if type(value) is not int or not (2 if name == "max_calls" else 1) <= value <= 20:

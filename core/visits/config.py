@@ -85,6 +85,7 @@ class VisitConfig:
     max_peers: int = 32
     history_keep: int = 128
     error: str = ""
+    theater_enabled: bool = False
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "VisitConfig":
@@ -112,6 +113,7 @@ class VisitConfig:
             weekly_limit=number("weekly_limit", 1, 0, 7),
             duration_minutes=number("duration_minutes", 30, 5, 60),
             outings_enabled=_boolean(values.get("visits_outings_enabled"), True),
+            theater_enabled=True,
             outing_duration_minutes=number("outing_duration_minutes", 180, 30, 240),
             turns_per_actor=number("turns_per_actor", 3, 1, 5),
             max_calls=number("max_calls", 12, 2, 20),

@@ -31,9 +31,11 @@ from ..core.visits.protocol import clean_action_control, clean_action_step, clea
 from ..core.visits.activities import action_capacity, activity_context
 from ..core.visits.intent import activity_intent_context, clean_activity_intent
 from ..core.visits.routing import MAX_CONTEXTS
+from ..core.visits.theater import theater_context, theater_enabled, theater_pause_default
 from ..core.background_budget import capture_background_admission
 from ..core.planner import same_plan
 from .visit_cards import VisitCardActorMixin
+from .visit_drama import drama_materials, drama_rules
 
 _CONVERSATION_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 _DECISION_FRAME = (
@@ -427,7 +429,8 @@ class VisitActorPort(VisitCardActorMixin):
             persona = await engine._persona_text(scope)
             state = await engine.load_state(scope, cold_start=False)
             remote = visit.get("remote") or {}
-            past = await self._past_visits(scope, local["persona_key"], remote)
+            staged = theater_enabled(visit)
+            past = [] if staged else await self._past_visits(scope, local["persona_key"], remote)
             service = getattr(engine, "visits", None)
             snapshot_current = getattr(service, "_decision_snapshot_current", None)
             request_guard = None
@@ -453,7 +456,7 @@ class VisitActorPort(VisitCardActorMixin):
             outing = self._outing_materials(visit.get("outing"))
             reviewed_at = (visit.get("ended_at") or engine._now()) if phase in {"finish", "departure"} else engine._now()
             shared = activity_context(visit, reviewed_at)
-            experiences = await local_chat_experiences(engine, visit, limit=8)
+            experiences = await local_chat_experiences(engine, visit, limit=2 if staged else 8)
             current_place = local["place"]
             traveling = False
             if visiting:
@@ -567,7 +570,12 @@ class VisitActorPort(VisitCardActorMixin):
             failed = self._failed_draft(phase, visit)
             if failed:
                 materials["failed_unexecuted_choice"] = failed
-            rules = self._interaction_rules(phase, visit, capabilities)
+            if staged:
+                rhythm = theater_context(visit, reviewed_at)
+                materials = drama_materials(materials, rhythm)
+                rules = drama_rules(phase, rhythm)
+            else:
+                rules = self._interaction_rules(phase, visit, capabilities)
             rules += self._decision_output_rules(phase, visit, capabilities=capabilities)
             cfg = getattr(getattr(engine, "visits", None), "config", None)
             output_limit = self._decision_output_limit(phase, visit, capabilities,
@@ -608,7 +616,7 @@ class VisitActorPort(VisitCardActorMixin):
                 error.request_started = admission.started
                 raise error
             try:
-                result = self._parse_decision(phase, reply.text)
+                result = self._parse_decision(phase, reply.text, visit=visit)
             except VisitDecisionError as exc:
                 exc.repair_text = str(reply.text or "")[:8000]
                 self.record_decision_issue(scope, phase, visit, exc.format_issue,
@@ -1054,7 +1062,7 @@ class VisitActorPort(VisitCardActorMixin):
                 '不必强行说话；有待确认的outing_offer时仍须独立给outing_accept。')
 
     @staticmethod
-    def _parse_decision(phase: str, text: str) -> dict[str, Any]:
+    def _parse_decision(phase: str, text: str, *, visit: dict | None = None) -> dict[str, Any]:
         value = extract_json_object(text)
         if not isinstance(value, dict):
             raise VisitDecisionError("format", format_issue="json_object")
@@ -1078,16 +1086,17 @@ class VisitActorPort(VisitCardActorMixin):
         step = value.get("action_step")
         if isinstance(step, dict) and "peer_action_id" in step and step.get("requires_peer") is not True:
             raise VisitDecisionError("format", format_issue="cooperation_flags")
+        default_pause = theater_pause_default(visit or {}, value)
         result = {"accept": value.get("accept") is True, "leave": value.get("leave") is True,
                   "activity_intent": clean_activity_intent(value.get("activity_intent")),
-                  "outing": clean_outing_offer(value.get("outing")),
+                  "outing": clean_outing_offer(value.get("outing"), default_pause=default_pause),
                   "action_step": clean_action_step(value.get("action_step")),
                   "action_control": clean_action_control(value.get("action_control")),
                   "scene_update": clean_scene_update(value.get("scene_update")),
                   "outing_accept": value.get("outing_accept") is True,
                   "return_after": value.get("return_after") is True,
                   "continue_activity": value.get("continue_activity") is True,
-                  "pause_minutes": clean_pause(value),
+                  "pause_minutes": clean_pause(value, default=default_pause),
                   **{name: _text(value.get(name), limit) for name, limit in
                      (("say", 400), ("action", 200), ("thought", 240),
                       ("reflection", 500), ("promise", 180), ("outcome", 500), ("farewell", 100))},
@@ -1187,12 +1196,14 @@ class VisitActorPort(VisitCardActorMixin):
         unfinished = []
         if (shared.get("version") == 1 and type(shared.get("revision")) is int
                 and shared["revision"] >= 0 and isinstance(shared.get("pending"), list)):
-            pending = [_text(item, 160) for item in shared["pending"] if isinstance(item, str) and _text(item, 160)]
-            for records in (shared.get("action_steps") or {}).values():
-                for row in records:
-                    if (isinstance(row, dict) and row.get("status") in {"awaiting_peer", "running", "elapsed"}
-                            and not row.get("settled_revision") and _text(row.get("description"), 130)):
-                        pending.append("尚未确认结果：" + _text(row["description"], 130))
+            pending = []
+            if not theater_enabled(visit):
+                pending = [_text(item, 160) for item in shared["pending"] if isinstance(item, str) and _text(item, 160)]
+                for records in (shared.get("action_steps") or {}).values():
+                    for row in records:
+                        if (isinstance(row, dict) and row.get("status") in {"awaiting_peer", "running", "elapsed"}
+                                and not row.get("settled_revision") and _text(row.get("description"), 130)):
+                            pending.append("尚未确认结果：" + _text(row["description"], 130))
             unfinished = [{"id": shared["revision"], "pending": list(dict.fromkeys(pending))[:8]}]
         if local_experiences["notes"] or moments or milestones or unfinished:
             meta["visit_additions"] = {"local_experiences": local_experiences["notes"],

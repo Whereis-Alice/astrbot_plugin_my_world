@@ -119,7 +119,7 @@ class VisitRecordCards:
 
     def _record_card_snapshot(self, visit: dict) -> dict[str, Any]:
         """Export the complete confirmed record, never a wire page or inner life."""
-        keys = ("id", "scope", "role", "reason", "manual", "outing_version", "created_at",
+        keys = ("id", "scope", "role", "reason", "manual", "outing_version", "theater_version", "created_at",
                 "arrived_at", "ended_at", "status", "end_reason", "host_id", "guest_id")
         snapshot = {key: copy.deepcopy(visit[key]) for key in keys if key in visit}
         persona_key = str(visit["local"].get("persona_key") or "")

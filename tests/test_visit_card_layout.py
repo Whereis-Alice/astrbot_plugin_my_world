@@ -135,6 +135,25 @@ def test_oversized_legacy_paragraph_remains_whole_without_losing_characters():
     assert not rows[0]["continued"]
 
 
+def test_short_play_keeps_words_that_the_other_character_chose():
+    lines = [
+        ("home:isla", "say", "我看看你的结尾。"),
+        ("away:alice", "say", "太圆了，你帮我拧一下？"),
+        ("home:isla", "say", "先写“想起来再还”。"),
+        ("home:isla", "say", "试试“想起来再还，日子先欠着。真要团圆，利息另算。”"),
+        ("home:isla", "milestone", "稿边多了两行试写。"),
+        ("away:alice", "say", "留利息那句。"),
+        ("home:isla", "milestone", "划掉上一句，稿边留下带赖账味的结尾。"),
+        ("home:isla", "milestone", "爱丽丝停在那一行上。"),
+        ("away:alice", "say", "行，今天写到这儿。"),
+    ]
+    rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": text}
+            for i, (actor, kind, text) in enumerate(lines, start=1)]
+    picked = [row["text"] for row in visit_theater_excerpt(visit(rows))]
+    assert picked.index(lines[3][2]) < picked.index(lines[5][2])
+    assert picked[-1] == lines[-1][2]
+
+
 def test_ongoing_and_unaccepted_offers_cannot_be_presented_as_a_shared_trip():
     assert build_visit_card_pages(visit(status="active")) == []
     assert build_visit_card_pages(visit(status=["completed"])) == []
@@ -220,7 +239,7 @@ def test_real_browser_layout_wraps_long_tokens_and_retains_full_page():
             browser.close()
 
 
-def test_real_browser_activity_is_compact_and_long_card_keeps_one_dark_theme():
+def test_real_browser_activity_is_compact_and_long_card_keeps_one_paper_theme():
     playwright = pytest.importorskip("playwright.sync_api")
     logs = [
         {"seq": 1, "kind": "arrival", "text": "双方接受邀请，开始在东道主世界相处。"},
@@ -250,9 +269,8 @@ def test_real_browser_activity_is_compact_and_long_card_keeps_one_dark_theme():
             assert page.locator(".kind-result").evaluate("node => getComputedStyle(node).fontSize") == "16px"
             assert page.locator(".entry").count() == len(logs)
             assert page.locator(".card").bounding_box()["height"] > 5200
-            backgrounds = [page.locator(selector).evaluate("node => getComputedStyle(node).backgroundColor")
-                           for selector in ("body", ".card", ".cover", ".content")]
-            assert backgrounds == ["rgb(39, 43, 72)"] * 4
+            assert page.locator(".cover").evaluate("node => getComputedStyle(node, '::before').backgroundImage").startswith("repeating-conic-gradient")
+            assert page.locator(".watch").is_visible()
             assert page.locator(".part.speech").first.evaluate("node => getComputedStyle(node).fontSize") == "25px"
             last_entry = page.locator(".entry").last.bounding_box()
             ending = page.locator(".ending").bounding_box()
@@ -260,6 +278,9 @@ def test_real_browser_activity_is_compact_and_long_card_keeps_one_dark_theme():
             assert ending["y"] >= last_entry["y"] + last_entry["height"]
             assert ending["y"] + ending["height"] <= card["height"]
             assert page.locator("body").evaluate("node => node.scrollWidth") == 900
+            page.set_viewport_size({"width": 390, "height": 840})
+            assert page.locator("body").evaluate("node => node.scrollWidth") == 390
+            assert not page.locator(".watch").is_visible()
             assert not page.locator(".continued-note,.page-number,.folio").count()
         finally:
             browser.close()

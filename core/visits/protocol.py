@@ -172,7 +172,7 @@ def clean_scene(value: Any) -> dict[str, str]:
             "event": text(value.get("event"), 240)}
 
 
-def clean_outing_offer(value: Any) -> dict[str, Any]:
+def clean_outing_offer(value: Any, *, default_pause: int = 5) -> dict[str, Any]:
     """A concrete proposal, with no assertion that the other character accepted it."""
     if not isinstance(value, dict):
         return {}
@@ -186,7 +186,7 @@ def clean_outing_offer(value: Any) -> dict[str, Any]:
         return {}
     return {"place": place, "activity": activity, "minutes": max(0.05 / 60, min(240, float(minutes))),
             "event": text(value.get("event"), 240), "return_after": value.get("return_after") is True,
-            "pause_minutes": clean_pause(value), "travel_seconds": float(travel)}
+            "pause_minutes": clean_pause(value, default=default_pause), "travel_seconds": float(travel)}
 
 
 def clean_action_step(value: Any) -> dict[str, Any]:
@@ -254,12 +254,12 @@ def clean_scene_update(value: Any) -> dict[str, Any]:
     return result
 
 
-def clean_pause(value: dict) -> float:
-    pause = value.get("pause_minutes", value.get("next_contact_minutes", 5))
-    return max(0, min(240, float(pause))) if type(pause) in {int, float} and math.isfinite(pause) else 5.
+def clean_pause(value: dict, *, default: int = 5) -> float:
+    pause = value.get("pause_minutes", value.get("next_contact_minutes", default))
+    return max(0, min(240, float(pause))) if type(pause) in {int, float} and math.isfinite(pause) else float(default)
 
 
-def clean_decision(value: Any) -> dict[str, Any]:
+def clean_decision(value: Any, *, default_pause: int = 5) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("模型未提供有效串门选择")
     return {"accept": value.get("accept") is True, "say": text(value.get("say"), 400),
@@ -268,9 +268,9 @@ def clean_decision(value: Any) -> dict[str, Any]:
             "leave": value.get("leave") is True, "scene": clean_scene(value.get("scene")),
             "reflection": text(value.get("reflection"), 500),
             "promise": text(value.get("promise"), 180), "outcome": text(value.get("outcome"), 500),
-            "outing": clean_outing_offer(value.get("outing")), "outing_accept": value.get("outing_accept") is True,
+            "outing": clean_outing_offer(value.get("outing"), default_pause=default_pause), "outing_accept": value.get("outing_accept") is True,
             "return_after": value.get("return_after") is True, "farewell": text(value.get("farewell"), 100),
-            "pause_minutes": clean_pause(value), "continue_activity": value.get("continue_activity") is True,
+            "pause_minutes": clean_pause(value, default=default_pause), "continue_activity": value.get("continue_activity") is True,
             "action_step": clean_action_step(value.get("action_step")),
             "scene_update": clean_scene_update(value.get("scene_update")),
             "action_control": clean_action_control(value.get("action_control"))}

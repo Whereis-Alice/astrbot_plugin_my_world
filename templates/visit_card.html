@@ -2,83 +2,88 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小世界 · 相见札记</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>{{ title|e }} · 小世界</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:900px;background:#272b48;color:#eef0fa}
-body{font-family:"Noto Sans CJK SC","Noto Sans SC","WenQuanYi Micro Hei","Microsoft YaHei","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
-.card{width:900px;overflow:hidden;background:#272b48}
-.cover{position:relative;isolation:isolate;overflow:hidden;background:#272b48;padding:45px 54px 38px}
-.cover:after{content:"";position:absolute;width:430px;height:430px;border-radius:50%;top:-220px;right:-60px;background:radial-gradient(circle,#b4a7e926,transparent 68%);z-index:-1}
-.eyebrow{font-size:17px;letter-spacing:5px;color:#d2c8ef;display:flex;gap:12px;align-items:center}
-.star{font-size:23px;color:#c8b9ed}.brand{margin-left:auto;font-size:17px;letter-spacing:2px;color:#c2c4d6}
-.title{position:relative;max-width:640px;margin:29px 0 15px;font-family:"Noto Serif CJK SC","Source Han Serif SC","Songti SC","SimSun","Noto Sans CJK SC",serif;font-size:43px;font-weight:600;line-height:1.5;letter-spacing:2px;overflow-wrap:anywhere}
-.cover-activity{position:relative;margin:0;max-width:600px;font-size:22px;line-height:1.7;letter-spacing:.4px;color:#d6d8e7;white-space:pre-wrap;overflow-wrap:anywhere}
-.companions{margin-top:29px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;overflow-wrap:anywhere;font-size:24px;font-weight:600;letter-spacing:1px}
-.companions b:first-child{color:#d9cff6}.companions b:last-child{color:#9ad1ca}.companions i{font-weight:400;font-style:normal;color:#b0b3cb;font-size:19px}
-.cover-meta{margin-top:25px;display:flex;align-items:center;flex-wrap:wrap;gap:17px;color:#b9bdd1;font-size:18px;letter-spacing:.5px}
-.cover-meta .line{height:15px;width:1px;background:#666984}
-.sky{position:absolute;right:30px;bottom:67px;width:218px;height:146px;opacity:.65;z-index:-1}
-.content{padding:0 54px 4px;background:#272b48}
-.section-head{display:flex;align-items:center;gap:16px;margin:0 0 18px;padding-top:18px;color:#bcb5d5;font-size:16px;letter-spacing:3px}
-.section-head:after{content:"";height:1px;flex:1;background:#474962}
-.entry{display:grid;grid-template-columns:70px minmax(0,1fr);column-gap:19px;padding:20px 0 25px;break-inside:avoid}
-.time{font-family:"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;line-height:1.5;font-size:19px;color:#b8bdd4;padding-top:1px}
-.time small{display:block;font-size:14px;letter-spacing:1px;margin-top:2px;color:#a6abc4}
-.entry-body{min-width:0}
-.speaker{display:flex;align-items:center;gap:10px;font-size:21px;color:#d9cff6;font-weight:700;margin-bottom:9px;line-height:1.5;overflow-wrap:anywhere}
-.speaker:before{content:"";width:7px;height:7px;border-radius:50%;background:#c4afea;flex:none}
-.remote .speaker{color:#9ad1ca}.remote .speaker:before{background:#8bc6bc}.unknown .speaker{color:#c4c7d8}.unknown .speaker:before{background:#adb3ca}
-.part{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.75;font-size:25px;letter-spacing:.25px;color:#eef0fa}
-.part:last-child{margin-bottom:0}.part-label{display:block;font-size:15px;letter-spacing:1px;color:#b6b1cd;margin-bottom:4px;font-weight:500}
-.part.intent,.part.experience{font-size:22px;line-height:1.75;color:#c6c5db;padding-left:16px;border-left:2px solid #696084}
-.part.experience{border-color:#547c7d}.part.result{font-size:23px;color:#bbdbd5}.part.chronicle{font-size:23px;color:#d5d8e9}
-.tag{display:flex;align-items:center;gap:10px;font-size:15px;letter-spacing:2px;color:#c8bbdf;margin-bottom:10px;font-weight:500}
-.tag:before{content:"✧";font-size:18px;color:#c1afe2}
-.shared{padding-top:17px;padding-bottom:21px}.shared .entry-body{padding:17px 21px;background:#2e324f;border:1px solid #454761;border-radius:12px}
-.shared.kind-arrival .entry-body{background:transparent;border:0;border-bottom:1px solid #474760;border-radius:0;padding:4px 0 16px}
-.shared.kind-arrival .tag{color:#c8b9e5;margin-bottom:0;letter-spacing:3px}
-.route-entry{display:block;padding:12px 0 27px}.route-title{font-size:16px;font-weight:500;letter-spacing:3px;color:#c8bbdf;margin:0 0 16px}
-.route-list{display:grid;gap:15px;padding:0;margin:0;list-style:none}.route-stop{display:grid;grid-template-columns:26px minmax(0,1fr);gap:11px;align-items:start}
-.route-index{width:23px;height:23px;border:1px solid #74698f;color:#cfbfe7;border-radius:50%;font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:3px}
-.route-place{font-size:20px;line-height:1.5;color:#e0dced;overflow-wrap:anywhere}.route-activity{font-size:18px;line-height:1.65;color:#bfc3d8;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0 0}
-.date-divider{font-size:14px;color:#b8b0cb;letter-spacing:2px;border-bottom:1px solid #474760;padding:0 0 9px;margin:9px 0 3px}
-.ending{margin:12px 54px 0;padding:28px 0 23px;border-top:1px solid #55516d}
-.ending-head{display:flex;align-items:center;gap:12px;color:#d2bfea;font-size:20px;letter-spacing:1px}.ending-head .end-time{margin-left:auto;color:#bab7cd;font-size:17px;letter-spacing:1px}
-.ending p{font-size:21px;color:#c6c8db;line-height:1.8;margin:13px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.footer{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:0 54px;padding:21px 0 29px;color:#aba7c1;font-size:15px;letter-spacing:2px}.footer .imprint{white-space:nowrap;color:#b7accb}
-.theater .entry{padding-top:14px;padding-bottom:16px}
+:root{color-scheme:light;--paper:#fcf8ed;--ink:#2c2146;--edge:#d8c6a1;--violet:#69409c;--teal:#176d69;--gold:#866021;--muted:#685b72}
+html,body{margin:0;min-width:0;background:var(--paper);color:var(--ink)}
+body{font:16px/1.6 "Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.card{width:100%;max-width:900px;margin:auto;padding:29px 36px 5px;overflow:hidden;background:radial-gradient(ellipse at 89% 11%,#ded2f0,transparent 52%),radial-gradient(ellipse at -5% 68%,#d7e8e2,transparent 43%),repeating-linear-gradient(90deg,#a88d5b06 0 1px,transparent 1px 4px),#eee3ce}
+.cover{position:relative;isolation:isolate;overflow:hidden;border:1px solid var(--edge);border-radius:18px;padding:29px 34px 25px;background:radial-gradient(ellipse at 85% 8%,#e9ddf7,transparent 61%),linear-gradient(133deg,#fffaf0,#f2f7f5);box-shadow:0 6px 15px #43334a16,inset 0 0 0 5px #fff9}
+.cover:before{content:"";position:absolute;inset:0 0 auto;height:8px;background:repeating-conic-gradient(#3a295f 0 25%,#fff7e7 0 50%) 0 0/8px 8px}
+.masthead{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--gold);font-weight:700;letter-spacing:.12em;font-size:14px}
+.masthead span:first-child{padding:3px 12px;border:1px solid var(--edge);border-radius:18px;background:#fffdf4;}
+.masthead span:last-child{color:var(--muted);letter-spacing:.08em;text-align:right}
+.cover h1{position:relative;max-width:78%;margin:19px 0 9px;font:700 clamp(33px,6vw,60px)/1.2 "Noto Serif CJK SC","Songti SC",SimSun,serif;overflow-wrap:anywhere;color:#342354}
+.cover-activity{width:min(34em,76%);margin:12px 0 0;font-size:19px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.watch{position:absolute;top:71px;right:36px;width:89px;aspect-ratio:1;border:5px ridge #dbbb73;border-radius:50%;background:radial-gradient(circle,#fffaf0,#f1e6cd);box-shadow:0 4px 10px #694b3738,inset 0 0 0 2px #cba55255;transform:rotate(11deg);z-index:-1}
+.watch:before{content:"";position:absolute;inset:6px;border:2px dotted #9a763e;border-radius:50%}
+.watch:after{content:"";position:absolute;top:-14px;left:calc(50% - 7px);width:14px;height:8px;background:#dcc58e;border:1px solid #9d7941;border-radius:4px}
+.watch i,.watch b{position:absolute;inset:50% auto auto 50%;width:24px;height:2px;border-radius:3px;background:#513b46;transform:rotate(-90deg);transform-origin:left center}
+.watch b{width:17px;transform:rotate(90deg);height:3px}
+.companions{display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;margin:17px 0 0;font-size:17px;overflow-wrap:anywhere}
+.companions b{border:1px solid #65458a26;border-radius:6px;padding:2px 9px;background:#fffdf4;color:var(--violet)}
+.companions b:last-child{color:var(--teal);border-color:#227b7529}
+.content{margin:17px 0 0;padding:16px 30px;border:1px solid var(--edge);border-radius:15px;background:linear-gradient(175deg,#fffdf6,var(--paper));box-shadow:inset 0 0 0 4px #fff9,0 5px 12px #51415012}
+.entry{display:grid;grid-template-columns:65px minmax(0,1fr);align-items:baseline;gap:6px 17px;padding:12px 0;break-inside:avoid}
+.time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}.time small{margin-left:5px}
+.entry-body{min-width:0}.speaker{color:var(--violet);font-weight:700;letter-spacing:.02em;overflow-wrap:anywhere}
+.remote .speaker{color:var(--teal)}.unknown .speaker{color:var(--muted)}
+.part{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:25px;line-height:1.65}
+.part+.part{margin-top:7px}.part-label,.tag{font-size:13px;font-weight:600;color:var(--muted)}.part-label{display:block}
+.part.intent,.part.experience,.part.result,.part.chronicle{font-size:19px;color:#64565f}
+.shared .entry-body{padding:4px 0 4px 17px;border-left:2px solid #be9a53;background:#f1e6c84f}
+.route-entry{display:block;padding:10px 0 24px}.route-title{margin:0;font-size:16px}.route-list{padding-left:20px}.route-activity{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.date-divider{color:var(--muted);margin:6px 0;border-bottom:1px solid var(--edge)}
+.theater .entry{display:block;padding:7px 0}.theater .entry-body{display:grid;grid-template-columns:minmax(0,6.2em) minmax(0,1fr);gap:5px 18px;align-items:baseline}
+.theater .shared .entry-body{display:block;margin:2px 0;padding-left:13px}
+.theater .part{font-family:"Noto Serif CJK SC","Source Han Serif SC","Songti SC",SimSun,"Noto Sans CJK SC",serif}
+.theater .speaker{font-size:17px}.theater .scene-break{border-top:1px dashed #cbb58e;margin-top:7px;padding-top:13px}
+.ending{margin:0 5px;padding:13px 1px 11px}
+.ending-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;color:var(--muted);font-size:14px}.ending-head strong{color:var(--teal)}
+.ending p{margin:6px 0 0;color:var(--muted);font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:540px){.card{padding:12px}.cover{padding:20px 16px 15px}.watch{display:none}.cover h1,.cover-activity{max-width:100%;width:100%}.masthead{font-size:11px}.cover-activity{font-size:15px}.companions{font-size:14px}.content{padding:12px 16px}.entry{grid-template-columns:43px minmax(0,1fr)}.theater .entry-body{grid-template-columns:1fr;gap:1px}.part{font-size:18px}.part.intent,.part.experience,.part.result,.part.chronicle,.ending p{font-size:15px}.theater .speaker{font-size:13px}}
 </style>
 </head>
-<body><article class="card{% if theater|default(false) %} theater{% endif %}">
-<header class="cover">
-  <div class="eyebrow"><span class="star">✦</span><span>相 见 札 记</span><span class="brand">小世界</span></div>
-  <h1 class="title">{{ title|e }}</h1>
-  {% if activity %}<p class="cover-activity">{{ activity|e }}</p>{% endif %}
-  <div class="companions"><b>{{ local_name|e }}</b><i>与</i><b>{{ remote_name|e }}</b></div>
-  <div class="cover-meta"><span>{{ date|e }}</span><span class="line"></span><span>{{ interval|e }}</span>{% if duration %}<span class="line"></span><span>{{ duration|e }}</span>{% endif %}</div>
-  <svg class="sky" viewBox="0 0 218 146" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="163" cy="39" r="14" fill="#ddd4f4"/><circle cx="163" cy="39" r="24" fill="none" stroke="#a69bbd" stroke-opacity=".22"/><path d="M0 119Q36 83 72 112T154 108T218 91V146H0Z" fill="#525b81"/><path d="M-5 134Q44 100 93 126T181 116T230 113" fill="none" stroke="#7ba4a2" stroke-width="4" stroke-opacity=".5"/><path d="M82 108h42v11q0 12-21 12t-21-12zM124 111h5q9 0 9 7t-12 7M77 135h53M94 100q-7-7 0-14M110 100q-7-7 0-14" fill="none" stroke="#c8c4df" stroke-width="1.3"/><circle cx="32" cy="33" r="1.7" fill="#aeb8c9"/><circle cx="95" cy="19" r="1.2" fill="#aeb8c9"/><circle cx="196" cy="64" r="1.5" fill="#aeb8c9"/><path d="M45 65v8m-4-4h8" stroke="#b4a7d7" stroke-width="1"/></svg>
-</header>
-<main class="content">
-<div class="section-head">{% if theater|default(false) %}相见小剧场{% else %}那天 · 一起{% endif %}</div>
-{% set day = namespace(value="") %}
-{% for entry in entries %}
-  {% if entry.category == "route" %}
-    <section class="route-entry"><h2 class="route-title">走过的地方</h2><ol class="route-list">{% for stop in entry.stops %}<li class="route-stop"><span class="route-index">{{ stop.index }}</span><div><div class="route-place">{{ stop.place|e }}</div>{% if stop.activity %}<p class="route-activity">{{ stop.activity|e }}</p>{% endif %}</div></li>{% endfor %}</ol></section>
-  {% else %}
-    {% if entry.day and day.value and entry.day != day.value %}<div class="date-divider">{{ entry.day|e }}</div>{% endif %}{% if entry.day %}{% set day.value = entry.day %}{% endif %}
-    <section class="entry {{ entry.side|e }} kind-{{ entry.kind_class|e }}{% if entry.category in ['chronicle','result'] %} shared{% endif %}" data-seq="{{ entry.seq|e }}">
-      <div class="time">{{ entry.time|e }}{% if entry.day %}<small>{{ entry.day|e }}</small>{% endif %}</div>
-      <div class="entry-body">
-        {% if entry.category in ['chronicle','result'] %}<div class="tag">{{ entry.tag|e }}</div>
-        {% else %}<div class="speaker">{{ entry.speaker|e }}</div>{% endif %}
-        {% for part in entry.parts %}<p class="part {{ part.type|e }}">{% if part.label and entry.category not in ['chronicle','result'] %}<span class="part-label">{{ part.label|e }}</span>{% endif %}{{ part.text|e }}</p>{% endfor %}
-      </div>
-    </section>
-  {% endif %}
-{% endfor %}
-</main>
-<section class="ending"><div class="ending-head"><span>✧</span><span>{{ status|e }}</span><span class="end-time">{{ end_time|e }}</span></div>{% if end_reason %}<p>{{ end_reason|e }}</p>{% endif %}</section>
-<footer class="footer"><span>{% if met %}把一起度过的时间，留在这里。{% else %}一次约见的经过，留在这里。{% endif %}</span><span class="imprint">小世界 · 相见札记</span></footer>
-</article></body></html>
+<body>
+<article class="card{% if theater %} theater{% endif %}">
+  <header class="cover">
+    <span class="watch" aria-hidden="true"><i></i><b></b></span>
+    <div class="masthead"><span>{% if theater %}相见小剧场{% else %}相见记录{% endif %}</span><span>{{ date|e }} · 小世界</span></div>
+    <h1>{{ title|e }}</h1>
+    {% if activity %}<p class="cover-activity">{{ activity|e }}</p>{% endif %}
+    <div class="companions"><b>{{ local_name|e }}</b><span>与</span><b>{{ remote_name|e }}</b></div>
+  </header>
+  <main class="content">
+  {% set previous = namespace(day='', movement=1) %}
+  {% for entry in entries %}
+    {% if entry.category == 'route' %}
+      <section class="route-entry"><h2 class="route-title">走过的地方</h2><ol class="route-list">
+        {% for stop in entry.stops %}<li>{{ stop.place|e }}{% if stop.activity %}<p class="route-activity">{{ stop.activity|e }}</p>{% endif %}</li>{% endfor %}
+      </ol></section>
+    {% else %}
+      {% if not theater and entry.day and previous.day and entry.day != previous.day %}<div class="date-divider">{{ entry.day|e }}</div>{% endif %}
+      {% set movement = entry.movement|default(1) %}
+      {% set direction = entry.category in ['chronicle', 'result'] %}
+      <section class="entry {{ entry.side|e }} kind-{{ entry.kind_class|e }}{% if direction %} shared{% endif %}{% if theater and movement > previous.movement %} scene-break{% endif %}" data-seq="{{ entry.seq|e }}">
+        {% if not theater %}<div class="time">{{ entry.time|e }}{% if entry.day %}<small>{{ entry.day|e }}</small>{% endif %}</div>{% endif %}
+        <div class="entry-body">
+          {% if not direction %}<div class="speaker">{{ entry.speaker|e }}</div>
+          {% elif not theater %}<div class="tag">{{ entry.tag|e }}</div>{% endif %}
+          {% for part in entry.parts %}<p class="part {{ part.type|e }}">{% if not theater and part.label and not direction %}<span class="part-label">{{ part.label|e }}</span>{% endif %}{{ part.text|e }}</p>{% endfor %}
+        </div>
+      </section>
+      {% if entry.day %}{% set previous.day = entry.day %}{% endif %}
+      {% set previous.movement = movement %}
+    {% endif %}
+  {% endfor %}
+  </main>
+  <footer class="ending">
+    <div class="ending-head"><strong>{{ status|e }}</strong><span>{{ interval|e }}</span></div>
+    {% if end_reason %}<p>{{ end_reason|e }}</p>{% endif %}
+  </footer>
+</article>
+</body>
+</html>
