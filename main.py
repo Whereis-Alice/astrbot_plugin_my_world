@@ -3326,7 +3326,7 @@ def _help_text(pronoun: str = "她") -> str:
         "· /mw map               查看地图\n"
         "· /mw nickname lock|unlock|set <文本>|reset   群名片控制（管理员）\n"
         "· /mw session list|add [ID]|remove <ID>|enable|disable <ID>   会话白名单（管理员）\n"
-        "· /mw visit test [友邻名称或 ID]  发起一次普通串门（管理员）\n"
+        "· /mw visit test 「友邻名称或 ID」  发起一次普通串门（管理员）\n"
         "· /mw reload            热加载配置（管理员）\n"
         "· /mw reset [会话]      重置某个会话的状态（管理员）\n"
         "· /mw restore-default   恢复默认配置（管理员）\n"

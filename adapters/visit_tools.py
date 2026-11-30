@@ -69,7 +69,12 @@ async def run_visit_test(plugin: Any, event: Any, args: list[str]) -> str:
     if not plugin._can_admin(event):
         return "只有管理员可以发起串门测试。"
     if not args or args[0].casefold() not in {"test", "测试"}:
-        return "用法 /mw visit test [友邻名称或 ID]"
+        return "用法 /mw visit test 「友邻名称或 ID」；只有一位友邻时可省略。"
+    selector = " ".join(args[1:])
+    if selector.startswith("「") or selector.endswith("」"):
+        if not selector.startswith("「") or not selector.endswith("」") or not selector[1:-1].strip():
+            return "请在「」内填写友邻名称或 ID，例如 /mw visit test 「艾拉」。"
+        selector = selector[1:-1].strip()
     origin = str(event.unified_msg_origin or "")
     try:
         scope = _scope(plugin, event, mutate=True)
@@ -93,7 +98,6 @@ async def run_visit_test(plugin: Any, event: Any, args: list[str]) -> str:
                  if row.get("id") and row.get("enabled", True)}
         if not peers:
             return "这个会话没有可联系的已配对友邻，可在「友邻与串门」检查目录。"
-        selector = " ".join(args[1:])
         folded = selector.casefold()
         if selector in peers:
             candidates = [selector]
@@ -108,7 +112,7 @@ async def run_visit_test(plugin: Any, event: Any, args: list[str]) -> str:
         if not candidates:
             return "当前会话没有这个名称或 ID 的友邻，请到「友邻与串门」确认。"
         if len(candidates) != 1:
-            return "当前有多位符合条件的友邻，请用 /mw visit test <友邻名称或 ID> 指定一位。"
+            return "当前有多位符合条件的友邻，请用 /mw visit test 「友邻名称或 ID」指定一位。"
         # Use human invitation accounting without converting or queuing any
         # ongoing visit. Routing and the other actor's decision stay in VisitService.
         result = await service.invite(

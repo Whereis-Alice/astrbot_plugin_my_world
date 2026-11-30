@@ -3433,20 +3433,30 @@ class TestVisitTestCommand(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_choices_require_exact_name_or_id_with_unique_precedence(self):
-        self.overview["peers"].append({"id": "peer:two", "name": "ALICE", "alias": "peer:one"})
+        self.overview["peers"].append({"id": "peer:two", "name": "ALICE", "alias": "peer:one", "world": "艾拉"})
         self.assertIn("多位", await self.command())
         self.assertIn("多位", await self.command("/mw visit test alice"))
         self.assertIn("没有这个", await self.command("/mw visit test peer:disabled"))
         self.assertIn("没有这个", await self.command("/mw visit test Ali"))
         self.service.invite.assert_not_awaited()
-        self.assertIn("已提交", await self.command("/mw visit test peer:one"))
+        self.assertIn("已提交", await self.command("/mw visit test 「peer:one」"))
         self.service.invite.assert_awaited_with(
             self.OWNER, "peer:one", direction="outgoing", manual=True, new_only=True,
         )
-        self.assertIn("已提交", await self.command("/小世界 串门 测试 晴空  世界"))
+        self.assertIn("已提交", await self.command("/小世界 串门 测试 「晴空  世界」"))
         self.service.invite.assert_awaited_with(
             self.OWNER, "peer:one", direction="outgoing", manual=True, new_only=True,
         )
+        self.assertIn("已提交", await self.command("/mw visit test 「艾拉」"))
+        self.service.invite.assert_awaited_with(
+            self.OWNER, "peer:two", direction="outgoing", manual=True, new_only=True,
+        )
+
+    async def test_bad_quotes_do_not_select_the_only_peer(self):
+        for target in ("「", "「」", "「艾拉", "艾拉」"):
+            with self.subTest(target=target):
+                self.assertIn("请在「」内填写", await self.command(f"/mw visit test {target}"))
+        self.service.invite.assert_not_awaited()
 
     async def test_non_admin_background_and_bot_identity_cannot_contact(self):
         self.event.is_admin = lambda: False
