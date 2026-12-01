@@ -210,7 +210,8 @@ def test_finished_edition_preserves_invitation_choice_reply_and_actual_result():
     ]
     rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": words}
             for i, (actor, kind, words) in enumerate(lines, start=1)]
-    source = visit(rows, theater_version=1, outing={"place": "香草阳台", "activity": lines[7][2]},
+    source = visit(rows, theater_version=1, outing={"place": "香草阳台", "activity": lines[7][2],
+                                                   "route": [{"place": "香草阳台", "activity": lines[7][2]}]},
                    theater_edition={"title": "甜的留到最后", "rows": [3, 4, 9, 10]})
     excerpt = visit_theater_excerpt(source)
     assert [row["text"] for row in excerpt] == [row["text"] for row in rows]

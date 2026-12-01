@@ -11,7 +11,7 @@ import { familiarityDescriptionEditor, relationshipPromptEditor } from "./relati
 import { thoughtDate, updateThoughtDates } from "./thought-history.js";
 import { createEmotionRecords } from "./emotion-records.js?v=4.49.4";
 import { mountLifeWorkspace } from "./life-workspace.js";
-import { createVisitsPage } from "./visits.js?v=4.53.0";
+import { createVisitsPage } from "./visits.js?v=4.53.1";
 import { openBrowseSettings } from "./browse-settings.js?v=4.34.7";
 import { personAvatar, personColor, bindPeopleSort } from "./people-ui.js";
 import { openRelationshipRulesEditor } from "./relationship-rules.js";

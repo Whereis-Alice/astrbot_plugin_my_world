@@ -367,7 +367,7 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
             base.update(title=title, activity=place)
         elif len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        unresolved = staged and any(row["kind"] == "action_plan" for row in rows) and not any(
+        unresolved = staged and any(row.get("kind") == "action_plan" for row in rows) and not any(
             row["category"] == "result" for row in rows)
         farewells = visit.get("farewell_rows")
         farewell_rows = ({seq for seq in farewells if type(seq) is int} if isinstance(farewells, list)
