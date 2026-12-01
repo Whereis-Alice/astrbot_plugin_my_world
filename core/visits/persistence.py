@@ -8,6 +8,7 @@ from typing import Any
 
 from astrbot.api import logger
 
+from ..background_budget import capture_background_admission
 from .connections import WorldConnections
 from .protocol import RESERVED, TERMINAL, new_id, public_actor, clean_decision, clean_theater_edition
 from .model_retry import valid_retry, visible_wait
@@ -16,10 +17,13 @@ from .record_cards import VisitRecordCards
 from .departure import departure_pending
 from .outings import CONTACT_LEASE_VERSION, QUIET_CLOCK_VERSION, outing_enabled
 from .theater import theater_cutoff
+from .director import director_enabled
 
 KEY = "world_visits.v1"
 MAX_MEMORY_WORKERS = 2
 MEMORY_WAIT_SECONDS = .05
+EDITION_WINDOW_SECONDS = 180
+EDITION_TIMEOUT_SECONDS = 90
 
 
 class VisitJournal(VisitRecordCards, WorldConnections):
@@ -35,6 +39,7 @@ class VisitJournal(VisitRecordCards, WorldConnections):
         self._memory_tasks: dict[str, asyncio.Task] = {}
         self._record_card_tasks: dict[str, asyncio.Task] = {}
         self._departure_tasks: dict[str, asyncio.Task] = {}
+        self._edition_tasks: dict[str, asyncio.Task] = {}
         self.error = ""
 
     async def _load(self):
@@ -156,7 +161,7 @@ class VisitJournal(VisitRecordCards, WorldConnections):
 
     @staticmethod
     def _settlement_pending(visit: dict) -> bool:
-        return visit["status"] in TERMINAL and bool(visit.get("end_pending") or
+        return visit["status"] in TERMINAL and bool(visit.get("end_pending") or visit.get("theater_edition_delivery") or
             ((visit.get("departure") or {}).get("state") in {"pending", "ready"}) or
             (visit.get("arrived_at") and not visit.get("remembered")))
 
@@ -324,54 +329,104 @@ class VisitJournal(VisitRecordCards, WorldConnections):
             visit.pop("end_pending", None)
         await self._save()
 
-    async def _prepare_theater_edition(self, visit_id: str) -> None:
-        """Try one optional edit before the first shared closing snapshot."""
-        direct = getattr(self.actor_port, "direct_scene", None)
-        if not callable(direct):
+    def _edition_window_open(self, visit: dict) -> bool:
+        ended = visit.get("ended_at")
+        return bool(visit["status"] == "completed" and isinstance(ended, (int, float))
+                    and self._now() < ended + EDITION_WINDOW_SECONDS
+                    and director_enabled(visit) and visit.get("arrived_at")
+                    and visit.get("director_opened") and len(visit["log"]) >= 3
+                    and not visit.get("theater_edition"))
+
+    def _edition_waiting(self, visit: dict) -> bool:
+        if not self._edition_window_open(visit):
+            return False
+        if visit["role"] == "guest":
+            return True
+        return callable(getattr(self.actor_port, "direct_scene", None)) and (
+            not visit.get("theater_edition_attempted") or visit["id"] in self._edition_tasks)
+
+    async def _start_theater_edition(self, visit_id: str) -> None:
+        """Claim one edit independently of the farewell and return clock."""
+        if not callable(getattr(self.actor_port, "direct_scene", None)) or self._edition_tasks:
             return
         async with self._lock:
             visit = self._state["visits"].get(visit_id)
-            if (self._closed or not visit or visit["role"] != "host" or visit["status"] != "completed"
-                    or not self.config.enabled or not visit.get("arrived_at")
-                    or not visit.get("director_opened") or visit.get("theater_edition_attempted")
-                    or (visit.get("end_pending") or {}).get("attempts", 0) != 0
-                    or len(visit["log"]) < 3):
+            if (self._closed or self._edition_tasks or not visit or visit["role"] != "host"
+                    or not self.config.enabled or not self._edition_window_open(visit)
+                    or not self._life_enabled(visit["scope"]) or visit.get("theater_edition_attempted")
+                    or visit.get("theater_edition_retry_at", 0) > self._now()):
                 return
             snapshot = copy.deepcopy(visit)
             visit["theater_edition_attempted"] = True
             try:
                 await self._save()
-            except Exception:
+            except asyncio.CancelledError:
                 visit.pop("theater_edition_attempted", None)
+                raise
+            except Exception as error:
+                visit.pop("theater_edition_attempted", None)
+                logger.warning("相见剧本任务暂未登记（%s）", type(error).__name__)
                 return
+            if self._closed:
+                return
+            task = asyncio.create_task(self._write_theater_edition(visit_id, snapshot),
+                                       name="world-visit-edition:" + visit_id)
+            self._edition_tasks[visit_id] = task
+
+            def finished(done):
+                if self._edition_tasks.get(visit_id) is done:
+                    self._edition_tasks.pop(visit_id, None)
+                if not done.cancelled() and (error := done.exception()) is not None:
+                    logger.warning("相见剧本暂未保存（%s），保留确认记录", type(error).__name__)
+
+            task.add_done_callback(finished)
+
+    async def _close_edition_tasks(self) -> None:
+        tasks = tuple(self._edition_tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _write_theater_edition(self, visit_id: str, snapshot: dict) -> None:
         try:
-            async with asyncio.timeout(min(15, self.config.timeout_seconds)):
-                edition = await direct(snapshot["scope"], "edition", snapshot)
-        except asyncio.CancelledError:
-            raise
+            with capture_background_admission() as admission:
+                async with asyncio.timeout(EDITION_TIMEOUT_SECONDS):
+                    raw = await self.actor_port.direct_scene(snapshot["scope"], "edition", snapshot)
         except Exception:
             return
-        edition = clean_theater_edition(edition, snapshot["log"])
-        if not edition:
+        edition = clean_theater_edition(raw, snapshot["log"])
+        deferred = admission.deferred and not admission.started and "theater_edition_retry_at" not in snapshot
+        if not edition and not deferred:
             return
         async with self._lock:
             current = self._state["visits"].get(visit_id)
-            if (self._closed or not current or current.get("status") != "completed"
-                    or (current.get("end_pending") or {}).get("attempts", 0) != 0
+            if (self._closed or not self.config.enabled or not current or not self._edition_window_open(current)
+                    or not self._life_enabled(snapshot["scope"])
+                    or any(current.get(key) != snapshot.get(key) for key in
+                           ("scope", "local", "remote", "ended_at", "host_id", "guest_id"))
                     or current["log"][:len(snapshot["log"])] != snapshot["log"]):
                 return
+            if not edition:
+                retry_at = max(self._now() + 15, admission.next_at)
+                if retry_at < current["ended_at"] + EDITION_WINDOW_SECONDS:
+                    current["theater_edition_retry_at"] = retry_at
+                    current.pop("theater_edition_attempted", None)
+                    try:
+                        await self._save()
+                    except (Exception, asyncio.CancelledError):
+                        current.pop("theater_edition_retry_at", None)
+                        current["theater_edition_attempted"] = True
+                        raise
+                return
             current["theater_edition"] = edition
-            new_notice = not current.get("end_pending")
-            if new_notice:
-                # A guest's leave already got a terminal step receipt. Send
-                # the finished edition on the same authenticated end channel.
-                current["end_pending"] = {"attempts": 0, "next_at": self._now()}
+            current["theater_edition_delivery"] = {"attempts": 0, "next_at": self._now()}
             try:
                 await self._save()
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 current.pop("theater_edition", None)
-                if new_notice:
-                    current.pop("end_pending", None)
+                current.pop("theater_edition_delivery", None)
+                raise
 
     async def _start_memory(self, visit_id):
         """Keep at most two owned writes; each trip retains its original task."""

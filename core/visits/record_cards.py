@@ -49,7 +49,7 @@ class VisitRecordCards:
         return isinstance(card, dict) and card.get("state") == "pending"
 
     def _record_card_settlement_waiting(self, visit: dict) -> bool:
-        if departure_pending(visit, self._now()):
+        if departure_pending(visit, self._now()) or self._edition_waiting(visit):
             return True
         # A failed or expired goodbye cannot keep the postcard indefinitely
         # behind another end acknowledgement. Old journeys retain their gate.

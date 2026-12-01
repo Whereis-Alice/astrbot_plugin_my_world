@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 import asyncio
+import copy
 import json
 import unittest
 
+from core.background_budget import record_background_admission
 from core.visits.protocol import clean_decision
 from core.visits.theater import SCENE_SECONDS, theater_context
 from tests import test_visit_shared_flow_20261113 as fixture
@@ -109,6 +111,7 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 ids = [row["seq"] for row in snapshot["log"] if row["kind"] in {"say", "event", "milestone"}]
                 return {"title": "纸狼的牙", "rows": ids}
             return {"summary": "两张折好的纸靠在一起，中间还有一支铅笔。",
+                    "event": "两张纸并排靠好，铅笔夹在中间。",
                     "action_ids": [row["id"] for row in snapshot["_director_ready"]], "done": True}
 
         self.a.port.direct_scene = director
@@ -144,15 +147,160 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(host["next_actor"], host["guest_id"])
         self.assertTrue(host["shared_activity"]["done"])
         self.assertEqual(host["log"], guest["log"])
+        self.assertFalse(any("铅笔夹在中间" in row["text"] for row in guest["log"]))
         self.assertEqual(set(host["shared_activity"]["milestones"][-1]["actions"]),
                          {host["host_id"], host["guest_id"]})
         self.a.llm.default_reply = '{"say":"那颗牙给你留着，我要回去了。","leave":true}'
         await self.a.service._advance(visit_id)
         self.assertEqual(host["status"], "completed")
         await self.b.service._notify_end(visit_id)
+        task = self.b.service._edition_tasks.get(visit_id)
+        if task:
+            await task
+        await self.b.service._notify_end(visit_id)
         self.assertEqual(calls, ["opening", "turn", "edition"])
         self.assertEqual(guest["theater_edition"], host["theater_edition"])
         self.assertEqual(host["theater_edition"]["title"], "纸狼的牙")
+
+    async def test_giving_the_edition_its_own_delivery_does_not_wait_for_the_editor(self):
+        visit_id, host, guest = await self.start_play()
+        service = self.b.service
+        editor_started, finish_edit = asyncio.Event(), asyncio.Event()
+        first_sent, finish_send = asyncio.Event(), asyncio.Event()
+        original = service.transport.request
+
+        async def editor(_scope, stage, snapshot):
+            self.assertEqual(stage, "edition")
+            editor_started.set()
+            await finish_edit.wait()
+            return {"title": "纸狼的牙", "rows": [1, 2, 3]}
+
+        outgoing = []
+
+        async def request(url, packet):
+            outgoing.append(copy.deepcopy(packet))
+            if len(outgoing) == 1:
+                first_sent.set()
+                await finish_send.wait()
+            return await original(url, packet)
+
+        service.transport.request = request
+        self.b.port.direct_scene = editor
+        for visit in (host, guest):
+            visit.update(director_version=1, director_opened=True)
+        async with service._lock:
+            await service._finish(host, "completed")
+        closing = asyncio.create_task(service._notify_end(visit_id))
+        try:
+            await asyncio.wait_for(first_sent.wait(), 2)
+            await asyncio.wait_for(editor_started.wait(), 2)
+            self.assertIsNone(service.active(self.scope))
+            self.assertNotIn("theater_edition", outgoing[0]["payload"]["visit"])
+            finish_edit.set()
+            await service._edition_tasks[visit_id]
+            self.assertEqual(host["outbox"], outgoing[0])
+            finish_send.set()
+            await asyncio.wait_for(closing, 2)
+        finally:
+            closing.cancel()
+            await asyncio.gather(closing, return_exceptions=True)
+        self.assertEqual(guest["status"], "completed")
+        self.assertEqual(host["theater_edition"], guest["theater_edition"])
+        self.assertNotIn("theater_edition_delivery", host)
+        self.assertNotIn("edition_outbox", host)
+        self.assertEqual(len(outgoing), 2)
+        self.assertTrue(outgoing[1]["payload"]["edition_only"])
+        self.assertNotEqual(outgoing[0]["message_id"], outgoing[1]["message_id"])
+
+    async def test_old_attempt_flag_is_respected_and_shutdown_joins_the_editor(self):
+        visit_id, host, _ = await self.start_play()
+        service = self.b.service
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def editor(*_):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        self.b.port.direct_scene = editor
+        host.update(director_version=1, director_opened=True, theater_edition_attempted=True)
+        async with service._lock:
+            await service._finish(host, "completed", notify=False)
+        await service._start_theater_edition(visit_id)
+        self.assertFalse(service._edition_tasks)
+        host.pop("theater_edition_attempted")
+        await service._start_theater_edition(visit_id)
+        await asyncio.wait_for(started.wait(), 2)
+        await service.close()
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(service._edition_tasks)
+        self.assertTrue(host["theater_edition_attempted"])
+        self.assertNotIn("theater_edition", host)
+
+    async def test_edition_can_retry_one_unsent_budget_deferral(self):
+        visit_id, host, _ = await self.start_play()
+        service = self.b.service
+        calls = []
+
+        async def editor(*_):
+            calls.append(self.b.clock.now())
+            record_background_admission(deferred=True)
+            return {}
+
+        self.b.port.direct_scene = editor
+        host.update(director_version=1, director_opened=True)
+        async with service._lock:
+            await service._finish(host, "completed", notify=False)
+        await service._start_theater_edition(visit_id)
+        await service._edition_tasks[visit_id]
+        self.assertFalse(host.get("theater_edition_attempted"))
+        await service._start_theater_edition(visit_id)
+        self.assertEqual(len(calls), 1)
+        self.advance(16)
+        await service._start_theater_edition(visit_id)
+        await service._edition_tasks[visit_id]
+        self.advance(16)
+        await service._start_theater_edition(visit_id)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(host["theater_edition_attempted"])
+
+    async def test_director_can_address_a_stall_after_earlier_progress(self):
+        visit_id, host, _ = await self.start_play()
+        service = self.b.service
+        host.pop("shared_activity", None)
+        host.update(director_version=1, director_opened=True, next_actor=host["host_id"])
+        h, g = host["host_id"], host["guest_id"]
+        service._append(host, h, "milestone", "纸兔子已经折成了。")
+        host["turns"] = {h: 2, g: 3}
+        self.assertEqual(service._director_turn_reason(host, self.b.clock.now()), "")
+        for actor, words in ((g, "就这样吧。"), (h, "就这样。"), (g, "先放这儿。")):
+            self.advance(1)
+            service._append(host, actor, "say", words)
+        reasons = []
+
+        async def director(_scope, stage, snapshot):
+            self.assertEqual(stage, "turn")
+            reasons.append(snapshot["_director_reason"])
+            return {"event": "纸兔子，已经折成了！" if len(reasons) == 1 else "火车模型忽然在纸兔子旁停住。"}
+
+        self.b.port.direct_scene = director
+        self.assertFalse(await service._direct_visit(visit_id))
+        self.assertEqual(host["next_actor"], h)
+        self.assertFalse(await service._direct_visit(visit_id))
+        self.assertEqual(reasons, ["stalled"])
+        host["turns"] = {h: 3, g: 4}
+        self.assertFalse(await service._direct_visit(visit_id))  # Silent turns add no public beat.
+        for actor, words in ((h, "还有别的么？"), (g, "你先说吧。")):
+            self.advance(1)
+            service._append(host, actor, "say", words)
+        self.assertTrue(await service._direct_visit(visit_id))
+        self.assertEqual(reasons, ["stalled", "stalled"])
+        self.assertEqual(host["next_actor"], g)
+        self.assertEqual(host["log"][-1]["text"], "火车模型忽然在纸兔子旁停住。")
+        host["next_actor"] = h
+        self.assertEqual(service._director_turn_reason(host, self.b.clock.now()), "")
 
     async def test_lightweight_deadline_closes_while_visit_worker_is_locked(self):
         _, host, _ = await self.start_play()

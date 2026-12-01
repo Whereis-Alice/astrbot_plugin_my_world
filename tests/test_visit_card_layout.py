@@ -172,6 +172,29 @@ def test_director_edition_keeps_both_sides_and_action_plan_is_not_a_result():
     assert "艾拉当时的打算" in render_visit_card_html(page)
 
 
+def test_unedited_play_keeps_the_change_that_sets_up_the_last_line():
+    lines = [
+        ("away:alice", "invitation", "我带了刚烤好的饼干。"),
+        ("home:isla", "event", "茶几上放着沙漏和一张空白校验卡。"),
+        ("home:isla", "say", "让你尝一块，只是一块。"),
+        ("away:alice", "say", "翻沙漏吧，十分钟内只写一行。"),
+        ("home:isla", "say", "饼干沙漏。你写，我来看。"),
+        ("away:alice", "say", "写好了，第一行归我。"),
+        ("home:isla", "say", "我写‘饼干还剩三块’。"),
+        ("home:isla", "milestone", "校验卡上多了一行，细沙继续落下。"),
+        ("away:alice", "say", "那我扣一块当遗产。"),
+        ("home:isla", "say", "遗产等你临走再还。"),
+        ("away:alice", "say", "钥匙留我这儿。"),
+        ("home:isla", "say", "嗯……泡茶会掉渣。我改成‘饼干还剩两块半’。"),
+        ("away:alice", "say", "行，两块半。沙漏没走完，我们就到这儿吧。"),
+    ]
+    rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": words}
+            for i, (actor, kind, words) in enumerate(lines, start=1)]
+    picked = [row["text"] for row in visit_theater_excerpt(visit(rows, theater_version=1))]
+    assert picked[-2:] == [row[2] for row in lines[-2:]]
+    assert len(picked) <= 11
+
+
 def test_ongoing_and_unaccepted_offers_cannot_be_presented_as_a_shared_trip():
     assert build_visit_card_pages(visit(status="active")) == []
     assert build_visit_card_pages(visit(status=["completed"])) == []

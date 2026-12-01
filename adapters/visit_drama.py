@@ -23,6 +23,7 @@ _TURN = (
     "没定下活动时，提出一件马上有得玩的具体事。玩什么可以协商，两人的兴趣也可以不一样。"
     "看scene_opening和confirmed_log里的环境变化。接它留下的选择，或按你的性格拒绝；不必照读场景说明。"
     "每次只做一个有分量的选择：给出新线索、真的动手、改变玩法、在对方没想到的地方停一下，或用一句话挑破她没明说的事。"
+    "对方留给你决定时，按你自己的偏好直接定下来，或者开出自己的条件。已经试过的办法不必再试一遍。"
     "没有必要逐步演完拿起、看一看、确认看完。一次动作可包含你能连贯做完的小段；把下一步真正的选择留给朋友。"
     "访客也能先开口、发明玩法和拒绝已有方案；东道主不能给朋友指定反应或替她交出动作。"
     "提出新outing时可选event，写一句抵达就会遇到的可感知变化，让双方有不止一种应对。活动自然形成时可以省略。"
@@ -53,7 +54,8 @@ def drama_rules(phase: str, context: dict) -> str:
     if phase == "scene":
         return _CORE + "只呈现可以观察到的现场变化。结算只依据两人的已确认动作，不增加他人的选择。"
     if context.get("phase") == "closing":
-        return _CORE + "这段相处快到自然停处了。处理手边有明确依据的结果，或用一个动作、一句话结束；别另约新玩法。"
+        return _CORE + ("这段相处快结束了。现在能处理的就按你喜欢的方式定下来，对已发生的变化给出自己的反应。"
+                        "一句话或一个动作就可以收住，不换题，也不用总结感想。")
     return _CORE + _TURN
 
 
@@ -67,7 +69,7 @@ def drama_materials(materials: dict, context: dict) -> dict:
     result.pop("recent_personal_practice", None)
     visit_log = materials.get("confirmed_log", [])
     logged = [row for row in visit_log if not row.get("earlier") and row.get("kind")
-              in {"say", "action_plan", "action_control", "event", "result", "outcome", "milestone"}]
+              in {"say", "action", "action_plan", "action_control", "event", "result", "outcome", "milestone"}]
     # The actual change and each person's voice are the useful context. Older
     # dialogue and bookkeeping cannot turn into a new instruction or topic.
     significant = [row for row in logged if row.get("kind") != "action_plan"]

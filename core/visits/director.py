@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 
 from .activities import activity_context, advance_activity, apply_scene_update
 from .outings import renew_contact_lease
@@ -11,6 +12,13 @@ from .protocol import clean_scene_update, text
 from .theater import theater_context
 
 DIRECTOR_VERSION = 1
+MAX_DIRECTOR_TURN_CALLS = 2
+_SCENE_FACTS = {"activity", "event", "milestone", "result", "outcome"}
+_ACTOR_BEATS = {"say", "action", "action_plan", "action_control"}
+
+
+def _scene_text(value: str) -> str:
+    return re.sub(r"[\W_]+", "", value.casefold())
 
 
 def director_enabled(visit: dict) -> bool:
@@ -35,40 +43,53 @@ class VisitDirector:
                 break
         return titles
 
-    def _director_stage(self, visit):
-        if not director_enabled(visit) or visit["role"] != "host":
+    def _director_turn_reason(self, visit, now):
+        if visit["next_actor"] != visit["host_id"]:
             return ""
-        if director_open_pending(visit):
-            return "opening"
-        if visit.get("director_turn_started") or visit["next_actor"] != visit["host_id"]:
+        attempts = visit.get("director_turn_attempts",
+                             MAX_DIRECTOR_TURN_CALLS if visit.get("director_turn_started") else 0)
+        if attempts >= MAX_DIRECTOR_TURN_CALLS:
             return ""
-        stage = theater_context(visit, self._now())
+        stage = theater_context(visit, now)
         if stage.get("phase") == "closing":
             return ""
         turns = stage.get("turns", 0)
-        ready = activity_context(visit, self._now()).get("ready_action_ids")
-        signalled_progress = any(row.get("kind") == "milestone" for row in visit["log"])
-        if ready or turns >= 4 and not signalled_progress:
-            return "turn"
+        if attempts and turns < visit.get("director_last_turn", turns) + 2:
+            return ""  # Give each performer a chance to use the last direction first.
+        recent_beats = {}
+        for row in reversed(visit["log"]):
+            if row.get("kind") in _SCENE_FACTS:
+                break
+            if row.get("kind") in _ACTOR_BEATS:
+                recent_beats.setdefault((row["actor_id"], row["at"]), row["seq"])
+        last_attempt = visit.get("director_last_seq", 0)
+        new_beats = sum(seq > last_attempt for seq in recent_beats.values())
+        if turns >= 4 and len(recent_beats) >= 3 and new_beats >= 2:
+            return "stalled"
+        # Keep the later intervention for a scene that's gone several beats
+        # without a new public fact. Actors can settle ordinary follow-ups.
+        if not attempts and activity_context(visit, now).get("ready_action_ids"):
+            return "ready_actions"
         return ""
 
     async def _direct_visit(self, visit_id):
-        """Reserve at most one call per stage and publish only supported public facts."""
+        """Reserve bounded direction calls and publish only supported public facts."""
         async with self._lock:
             visit = self._state["visits"].get(visit_id)
             if not visit or visit["status"] != "active" or self._closed or not self.config.enabled:
                 return False
-            stage = self._director_stage(visit)
-            if not stage:
+            if (not director_enabled(visit) or visit["role"] != "host"
+                    or visit_id in self._director_inflight):
                 return False
+            opening = director_open_pending(visit)
+            reason = "opening" if opening else self._director_turn_reason(visit, self._now())
+            if not reason:
+                return False
+            stage = "opening" if opening else "turn"
             if await self._complete_outing_if_due(visit):
                 return False
-            marker = "director_" + stage + "_started"
-            started = visit.get(marker)
             inflight = self._director_inflight
-            if stage == "opening" and started:
-                if visit_id in inflight:
-                    return False
+            if opening and visit.get("director_opening_started"):
                 # Recovered proposal in flight. Its previous model result cannot
                 # be reconstructed and the actors can carry on without it.
                 visit["director_opened"] = True
@@ -83,7 +104,14 @@ class VisitDirector:
             ready = set(context.get("ready_action_ids", []))
             snapshot["_director_ready"] = [row for row in context.get("actions", []) if row["id"] in ready]
             snapshot["_director_recent"] = self._director_recent(snapshot)
-            visit[marker] = True
+            snapshot["_director_reason"] = reason
+            if opening:
+                visit["director_opening_started"] = True
+            else:
+                visit["director_turn_started"] = True
+                visit["director_turn_attempts"] = visit.get("director_turn_attempts", 0) + 1
+                visit["director_last_turn"] = sum(visit["turns"].values())
+                visit["director_last_seq"] = len(visit["log"])
             await self._save()
             inflight.add(visit_id)
         try:
@@ -135,8 +163,10 @@ class VisitDirector:
                 self._append(visit, visit["host_id"], "milestone", update["summary"])
                 renew_contact_lease(visit, now)
                 settled = True
-        new_event = bool(event and not any(row.get("kind") == "event" and row.get("text") == event
-                                           for row in visit["log"]))
+        # A confirmed outcome already gives the guest something new to answer.
+        event_key = _scene_text(event) if not settled else ""
+        new_event = bool(event_key and not any(row.get("kind") in _SCENE_FACTS and _scene_text(row["text"]) == event_key
+                                               for row in visit["log"]))
         if new_event:
             visit.setdefault("scene", {})["event"] = event
             visit["event_stage"] = "offered"

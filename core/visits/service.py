@@ -46,12 +46,15 @@ class VisitService(VisitFlow, VisitJournal):
         self._closed = True
         try:
             try:
-                await self._close_departure_tasks()
+                await self._close_edition_tasks()
             finally:
                 try:
-                    await self._close_record_card_tasks()
+                    await self._close_departure_tasks()
                 finally:
-                    await self._close_memory_tasks()
+                    try:
+                        await self._close_record_card_tasks()
+                    finally:
+                        await self._close_memory_tasks()
         finally:
             await self.transport.close()
 
@@ -409,6 +412,21 @@ class VisitService(VisitFlow, VisitJournal):
         visit = self._state["visits"].get(visit_id)
         if not visit or not self._visit_belongs(visit, peer):
             raise ValueError("找不到本友邻的旅程")
+        if op == "end" and payload.get("edition_only") is True:
+            remote = payload.get("visit")
+            if (visit["role"] != "guest" or peer["id"] != visit["host_id"]
+                    or not isinstance(remote, dict) or remote.get("status") != "completed"):
+                raise ValueError("剧本只能由东道主随最终经过送达")
+            candidate = copy.deepcopy(visit)
+            if payload.get("manual_continuation") is True:
+                self._resume_manual_activity(candidate)
+            self._synchronize(candidate, remote, peer["id"], allow_terminal=True, require_edition=True)
+            if visit["status"] not in TERMINAL:
+                candidate.pop("outbox", None)
+                candidate.pop("unsent_turn", None)
+            visit.clear()
+            visit.update(candidate)
+            return {"visit": self._wire(visit)}
         if op == "end":
             end_calls = payload.get("calls", 0)
             if (type(end_calls) is not int or end_calls < 0
@@ -569,6 +587,7 @@ class VisitService(VisitFlow, VisitJournal):
         return await describe_local(self.actor_port, scope, timeout_seconds=self.config.timeout_seconds)
 
     async def _send(self, visit_id, payload):
+        outbox_key = "edition_outbox" if payload.get("edition_only") is True else "outbox"
         async with self._lock:
             self._enabled()
             visit = self._state["visits"][visit_id]
@@ -599,10 +618,10 @@ class VisitService(VisitFlow, VisitJournal):
             payload = {**payload, "id": visit_id, "calls": visit["calls"][self._local_id(visit)],
                        **({"contact_lease_version": CONTACT_LEASE_VERSION,
                            "quiet_clock_version": QUIET_CLOCK_VERSION} if outing_enabled(visit) else {})}
-            outgoing = visit.get("outbox")
+            outgoing = visit.get(outbox_key)
             if not outgoing:
                 outgoing = envelope(peer["secret"], self._local_id(visit), peer["id"], payload, self._now())
-                visit["outbox"] = outgoing
+                visit[outbox_key] = outgoing
                 visit["contacted"] = True
                 await self._save()
             self._enabled()  # Keep a durable pre-close wire, but do not send it now.
@@ -625,7 +644,7 @@ class VisitService(VisitFlow, VisitJournal):
                 if (not visit or not current_peer or current_peer["secret"] != peer["secret"]
                         or not self._peer_trusted(current_peer) or not self._visit_belongs(visit, current_peer)
                         or not self._exchange_allowed(current_peer, outgoing["payload"])
-                        or (visit.get("outbox") or {}).get("message_id") != outgoing["message_id"]
+                        or (visit.get(outbox_key) or {}).get("message_id") != outgoing["message_id"]
                         or visit["status"] in TERMINAL and outgoing["payload"]["op"] != "end"):
                     raise ValueError("生活或旅程已变化，旧联系不能续证") from error
                 local = await self._exchange_description(visit["scope"])
@@ -675,7 +694,7 @@ class VisitService(VisitFlow, VisitJournal):
                 if not in_time_progress:
                     await self._expire_visit(visit, "本次停留到期，只保留已确认经过")
                     raise ValueError("本次停留已经到期，旧答复作废")
-            if (visit.get("outbox") or {}).get("message_id") != outgoing["message_id"]:
+            if (visit.get(outbox_key) or {}).get("message_id") != outgoing["message_id"]:
                 raise ValueError("本次联系已被更新，旧答复作废")
             self._enabled()
             if not self._exchange_allowed(current_peer, outgoing["payload"]):
@@ -692,7 +711,7 @@ class VisitService(VisitFlow, VisitJournal):
                     and (remote or {}).get("manual") is True and not candidate.get("manual")):
                 # Both sides can receive a human continuation while an older
                 # packet is in flight. Renew its signed status before new work.
-                visit.pop("outbox", None)
+                visit.pop(outbox_key, None)
                 await self._save()
                 raise ValueError("正在重新确认双方的人工接续，请稍后继续")
             if outgoing["payload"].get("manual_continuation") is True:
@@ -749,7 +768,11 @@ class VisitService(VisitFlow, VisitJournal):
             expires = (remote or {}).get("expires_at")
             if isinstance(expires, (int, float)) and not (candidate.get("outing_version") == 1 and candidate.get("arrived_at")):
                 candidate["expires_at"] = min(visit["expires_at"], expires)
-            candidate.pop("outbox", None)
+            candidate.pop(outbox_key, None)
+            if (outgoing["payload"]["op"] == "end" and candidate.get("theater_edition_delivery")
+                    and candidate.get("theater_edition") == (remote or {}).get("theater_edition")):
+                candidate.pop("theater_edition_delivery", None)
+                candidate.pop("edition_outbox", None)
             clear_state_read(candidate, checkpoint="exchange")
             candidate["network_failures"] = 0
             candidate.pop("contact_error", None)

@@ -10,6 +10,7 @@ _SETUP = {"arrival", "activity", "scene"}
 _UNSETTLED = re.compile(r"尚未|仍未|还没|未完成|未开始|没(?:有)?结清|待确认|仍在原位|保持原样|没有被碰动")
 _QUOTE = re.compile(r'“[^”]{3,}”|「[^」]{3,}」|"[^"\n]{3,}"')
 _HANDOFF = re.compile(r"你来|你先|换你|你按|你接|交给你|你试|你选|你决定|递给你|拿着")
+_DECISION = re.compile(r"改成|改作|我不(?:猜|玩|看|等|试|抢|拆|翻)了|到这[里儿]就|就这么定")
 
 
 def _line(moment: dict) -> str:
@@ -85,6 +86,29 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
         if counterpart is not None:
             keep(counterpart)
         keep(spoken[-1])
+
+    if edition_rows:
+        references = set(edition_rows)
+        for index, row in enumerate(moments):
+            if row.get("seq") in references:
+                keep(index)
+    elif staged:
+        # A late echo can be the payoff to a choice missing from all milestones.
+        for answer, setup in zip(reversed(spoken[1:]), reversed(spoken[:-1])):
+            if (moments[answer]["side"] != moments[setup]["side"] and _DECISION.search(_line(moments[setup]))
+                    and _phrases(_line(moments[setup])) & _phrases(_line(moments[answer]))):
+                keep(setup)
+                keep(answer)
+                break
+        if results:
+            previous = results[-2] if len(results) > 1 else -1
+            decision = next((i for i in reversed(spoken)
+                             if max(previous, results[-1] - 5) < i < results[-1]
+                             and _DECISION.search(_line(moments[i]))), None)
+            if decision is not None:
+                keep(decision)
+
+    if spoken and not edition_rows:
         quoted = [i for i in spoken[1:-1] if _QUOTE.search(_line(moments[i]))]
         if quoted and results:
             offer = max(quoted, key=lambda i: max(len(_key(match.group())) for match in _QUOTE.finditer(_line(moments[i]))))
@@ -98,7 +122,7 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
     # made together, carries more of the scene than a nearby recap.
     evidence = [(i, _phrases(_line(moments[i]))) for i in changes]
     selected_spoken = set(spoken)
-    if staged:
+    if staged and not edition_rows:
         # Keep an invitation to act, the other person's reaction and the
         # visible outcome together. Repeated summaries shouldn't displace them.
         for index in reversed(spoken[1:-1]):
@@ -110,12 +134,6 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
                 for beat in (index, reply, result):
                     keep(beat)
                 break
-    if edition_rows:
-        references = set(edition_rows)
-        for index, row in enumerate(moments):
-            if row.get("seq") in references:
-                keep(index)
-
     def importance(index: int) -> tuple[int, int, int]:
         row = moments[index]
         line = _line(row)

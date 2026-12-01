@@ -1017,7 +1017,13 @@ class VisitActorPort(VisitCardActorMixin):
         if phase == "departure":
             return '本阶段仅输出{"say":"你本人向朋友说的自然告别"}；不输出其它字段。'
         if phase in {"propose", "receive"}:
-            rules = ('本阶段先输出accept（JSON布尔值）和say（一句你的电话原话）；'
+            role = visit.get("role")
+            caller = "这通电话是你打出的。" if phase == "propose" else "这是朋友打给你的电话。"
+            direction = {
+                "host": "这次碰面的地点在你的世界。你留在自己的世界接待；若你发起电话，可以问朋友要不要来。",
+                "guest": "这次碰面的地点在朋友的世界。愿意时是你去做客，电话中还没有动身或抵达。",
+            }.get(role, "")
+            rules = (caller + direction + '本阶段先输出accept（JSON布尔值）和say（一句你的电话原话）；'
                     'thought可选。愿意接待时可选scene:{place,activity,event}或outing:{place,activity,minutes}，'
                     '其余字段省略。accept表示你自己的同意；不要替朋友确认。'
                     '结构示例：{"accept":true,"say":"你自己的电话原话"}；'

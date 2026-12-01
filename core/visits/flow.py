@@ -1047,7 +1047,7 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
             self._append(visit, visit["guest_id"], "say", intro)
         visit["next_at"] = self._now() + self.config.poll_seconds
 
-    def _synchronize(self, visit, remote, sender, *, allow_terminal=False):
+    def _synchronize(self, visit, remote, sender, *, allow_terminal=False, require_edition=False):
         remote = validate_snapshot(visit, remote, now=self._now())
         if visit["status"] in TERMINAL and not allow_terminal:
             self._clear_decision_wait(visit)
@@ -1106,6 +1106,11 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         for index, row in enumerate(logs):
             if not isinstance(row, dict) or row.get("seq") != index + 1 or row.get("actor_id") not in {visit["host_id"], visit["guest_id"]}:
                 raise ValueError("旅程经过来源无效")
+        edition = {}
+        if remote["status"] == "completed" and director_enabled(visit):
+            edition = clean_theater_edition(remote.get("theater_edition"), logs)
+        if require_edition and (not edition or visit.get("theater_edition", edition) != edition):
+            raise ValueError("剧本引用的经过无效")
         calls = remote.get("calls", {})
         if not isinstance(calls, dict):
             raise ValueError("东道主调用额度无效")
@@ -1123,10 +1128,8 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         if "expires_at" in remote:
             visit["expires_at"] = remote["expires_at"] if outing_enabled(visit) and visit.get("arrived_at") else min(
                 visit["expires_at"], remote["expires_at"])
-        if visit["status"] == "completed" and director_enabled(visit):
-            edition = clean_theater_edition(remote.get("theater_edition"), logs)
-            if edition and not visit.get("theater_edition"):
-                visit["theater_edition"] = edition
+        if edition and not visit.get("theater_edition"):
+            visit["theater_edition"] = edition
         if outing_enabled(visit) and "outing_offer" not in remote:
             visit.pop("outing_offer", None)
         if visit.get("manual"):
@@ -1147,7 +1150,31 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
     async def _notify_end(self, visit_id):
         """Deliver a bounded durable goodbye without keeping the local life suspended."""
         await self._advance_departure(visit_id)
-        await self._prepare_theater_edition(visit_id)
+        await self._start_theater_edition(visit_id)
+        await self._send_goodbye(visit_id)
+        await self._send_theater_edition(visit_id)
+
+    async def _send_theater_edition(self, visit_id):
+        async with self._lock:
+            visit = self._state["visits"].get(visit_id)
+            notice = visit.get("theater_edition_delivery") if visit else None
+            if not notice or notice["next_at"] > self._now() or self._closed or visit.get("end_pending"):
+                return
+            if notice["attempts"] >= 3 or not self._find_peer(visit["scope"], visit["remote"]["id"]):
+                visit.pop("theater_edition_delivery", None)
+                visit.pop("edition_outbox", None)
+                await self._save()
+                return
+            notice["attempts"] += 1
+            notice["next_at"] = self._now() + 60 * notice["attempts"]
+            payload = {"op": "end", "edition_only": True, "visit": self._wire(visit)}
+            await self._save()
+        try:
+            await self._send(visit_id, payload)
+        except ValueError:
+            return
+
+    async def _send_goodbye(self, visit_id):
         async with self._lock:
             visit = self._state["visits"].get(visit_id)
             notice = visit.get("end_pending") if visit else None
