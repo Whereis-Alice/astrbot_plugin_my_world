@@ -91,6 +91,40 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("棋盘已经摆好了", args["prompt"])
         self.assertFalse(self.llm.calls)
 
+    async def test_theater_closing_retains_the_invitation_and_first_event_after_the_log_window_moves(self):
+        self.llm.default_reply = '{"say":"先别把扭蛋收起来。"}'
+        staged = {**self.visit, "theater_version": 1, "outing_version": 1, "manual": True,
+                  "arrived_at": self.clock.now() - 26 * 60,
+                  "host_id": "instance-b:actor-b", "guest_id": "local:" + self.local["actor_id"]}
+        friend, own = staged["host_id"], staged["guest_id"]
+        script = [(own, "invitation", "我找到一枚旧游戏币。"),
+                  (friend, "event", "扭蛋机只剩最后一颗。"),
+                  (friend, "milestone", "扭蛋滚出来，里面是一片百里香。"),
+                  (friend, "event", "空壳在桌边晃了一下。")]
+        script.extend((own if turn % 2 else friend, "say", f"第{turn}句原话") for turn in range(14))
+        staged["log"] = [{"actor_id": actor, "kind": kind, "text": words}
+                         for actor, kind, words in script]
+        await self.port.decide(fixture.SESSION, "turn", staged)
+        args = self.llm.calls[-1]
+        materials = json.loads(args["prompt"])
+        self.assertEqual(materials["scene_rhythm"]["phase"], "closing")
+        self.assertEqual(materials["opening"], {"invitation": script[0][2], "speaker": "self",
+                                                "first_event": script[1][2]})
+        self.assertEqual(materials["last_result"], script[2][2])
+        self.assertEqual(materials["scene_opening"], script[3][2])
+        self.assertNotIn(script[0][2], [row["text"] for row in materials["confirmed_log"]])
+
+    async def test_theater_phone_offer_uses_a_short_default_and_shows_real_time_headroom(self):
+        self.llm.default_reply = ('{"accept":true,"say":"来试试最后一枚游戏币。",'
+                                  '"outing":{"place":"窗边","activity":"用旧游戏币试一次"}}')
+        staged = {**self.visit, "role": "host", "theater_version": 1, "outing_version": 1,
+                  "status": "offered", "arrived_at": 0, "expires_at": self.clock.now() + 900}
+        result = await self.port.decide(fixture.SESSION, "receive", staged)
+        self.assertEqual(result["outing"]["minutes"], 5)
+        materials = json.loads(self.llm.calls[-1]["prompt"])
+        self.assertEqual(materials["decision_capabilities"]["scene_available_seconds"], 900)
+        self.assertEqual(self.port._parse_decision("receive", self.llm.default_reply)["outing"]["minutes"], 45)
+
     async def test_manual_proposal_can_follow_its_own_human_invitation(self):
         turn = {"session_id": fixture.SESSION, "started_at": self.clock.now()}
         self.engine.begin_native_turn(turn)

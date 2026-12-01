@@ -14,7 +14,7 @@ from astrbot.api import logger
 
 from .protocol import TERMINAL, digest, public_actor
 from .departure import departure_pending
-from ..visit_card import confirmed_visit_farewell
+from ..visit_card import confirmed_farewell_rows, confirmed_visit_farewell
 
 MAX_RECORD_CARD_WORKERS = 1
 MAX_RECORD_CARD_QUEUE = 32
@@ -133,11 +133,14 @@ class VisitRecordCards:
         snapshot["scene"] = {key: copy.deepcopy(visit.get("scene", {}).get(key, ""))
                              for key in ("place", "activity", "event")}
         snapshot["log"] = [{key: copy.deepcopy(row[key]) for key in
-                            ("seq", "actor_id", "kind", "text", "at", "say", "action", "result", "speaker", "name")
+                            ("seq", "actor_id", "kind", "text", "at", "say", "action", "result", "speaker", "name",
+                             "action_seqs")
                             if key in row}
                            for row in visit.get("log", [])
                            if isinstance(row, dict) and row.get("kind") in PUBLIC_LOG_KINDS]
         snapshot["farewell_confirmed"] = confirmed_visit_farewell(visit)
+        if farewell_rows := confirmed_farewell_rows(visit):
+            snapshot["farewell_rows"] = sorted(farewell_rows)
         departure = visit.get("departure")
         if isinstance(departure, dict):
             snapshot["departure_progress"] = {key: copy.deepcopy(departure[key])

@@ -12,23 +12,28 @@ _DIRECTOR = (
     "处理眼前这件事。别用旁白解释主题，别用新的无关任务替代它。输出一个简短的JSON对象。"
 )
 _OPENING = (
-    "双方已经碰面。沿着邀请里真正想做的事，把一件能用的物件、一条玩法或一个小麻烦直接摆到眼前。"
-    "留下两种做法，做了会有不同的后果，放过也说得通。让演员从东西本身看出机会，不写选项菜单。"
-    "可以安静，也可以好笑。近期题材只用于避开重复；茶和充电可以留在背景。"
+    "双方已经碰面。找出邀请里带来的东西或那句想做的事，给它一个当场就能试的玩法、限制或变化。"
+    "这件事应该能在原地便开始，试过就能看出跟刚见面时有什么不同。留下另一种做法，也允许两人放过它。"
+    "先展示能玩的细节。放好东西、端茶、找座位属于过场；只有它们本身引出一个真实选择时才写进event。"
+    "近期题材只用来避开重复。若只想探望，安静的互动也可以围绕一件具体东西发生。"
     "event写一句最多90字的舞台说明。格式：{\"event\":\"……\"}。"
 )
 _TURN = (
     "顺着两人已经做出的选择给出下一拍。读本场最初想做的事、最新变化和已经得出的结果。"
     "ready_actions里若有能改变这一幕的动作，用summary写可观察的后果，action_ids引用实际支撑结果的动作ID。"
-    "动作可以成功、只做到一半或发现意外。给出足以回扣开场的结果后用done:true，把最后一个反应留给演员。"
+    "动作可以成功、只做到一半或发现意外。布置完、刚端到桌上、东西尚未拆开，仅结算这一小步，保留done:false。"
+    "may_finish为true，且开头引出来的事已经尝试并有结果，或双方用已确认的行动解决了它，才用done:true。"
+    "in_place为true时，依据ready_actions中本人刚选择在原地做的动作写现场结果；不能凭空添加对方的动作或同意。"
     "如果场面停在同一件事上，用event改变它的状态、条件或代价，让接下来两种做法真的不同，且能在一两轮内见到结果。"
+    "若没有协作动作证据，也可以用event改变原有物件或现场的状态，让人能当场行动；不能说谁做完了未经确认的动作。"
     "别再提示一遍原来的动作或把同一细节写得更细。别加无关的道具、新人物或新任务。没有进展就返回{}。"
     "event最多90字，summary最多140字；两者同时存在时优先使用有动作证据的summary。"
 )
 _EDITION = (
     "从公开记录选出一幕能独立读懂的短剧。直接输出JSON：title是22字以内的剧名，rows是3到12个递增的seq。"
-    "用开场的物件或玩法引出后面的变化。保留引出变化的那句决定，尤其是反悔、抢先或拒绝，然后选紧跟的回应和结局。"
-    "包袱需要前一句铺垫时连带选上。删掉过场、反复确认和闲聊。未执行的计划只能作为提议，不能代替结果。"
+    "先选邀约原话或两人开始做这件事的缘由，再选现场变化、双方各自怎么应对，以及发生了什么。"
+    "收尾选真正的结果、回扣或告别，区分已发生和说打算发生。不补写结尾；事情停在半途，就选走到哪一步及当时最后的反应。"
+    "包袱需要前一句铺垫时两句都选。通常选8到12条；经过很短时保留所有有内容的段落。"
 )
 _PUBLIC_KINDS = {"invitation", "contact_reply", "say", "action", "action_plan", "action_control",
                  "activity", "event", "milestone", "result", "outcome"}
@@ -53,7 +58,10 @@ def director_prompt(stage: str, visit: dict, *, place: str, shared: dict) -> tup
                 for row in actions]
     materials = {"place": place, "cast": cast, "reason": text(visit.get("reason"), 180),
                  "activity": text(outing.get("activity"), 160), "trigger": visit.get("_director_reason", stage),
+                 "invitation": next((row for row in rows if row["kind"] == "invitation"), {}),
                  "opening_fact": next((row["text"] for row in rows if row["kind"] == "event"), ""),
+                 "may_finish": visit.get("_director_may_finish") is True,
+                 "in_place": visit.get("_director_in_place") is True,
                  "objects": shared.get("objects", []), "record": rows[-14:],
                  "ready_actions": evidence, "recent_topics": visit.get("_director_recent", [])}
     return _DIRECTOR + (_OPENING if stage == "opening" else _TURN), materials

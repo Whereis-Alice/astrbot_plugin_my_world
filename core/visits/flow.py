@@ -1251,6 +1251,7 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         if not valid_quiet_action_ids(observed) or not set(observed) <= set(ready):
             raise ValueError("本次已观察动作计时确认无效")
         result["_observed_ready_ids"] = observed
+        first_log = len(visit["log"])
         self._record_turn(visit, sender, result)
         experience_seq = payload.get("experience_seq", 0)
         if type(experience_seq) is not int or experience_seq < 0:
@@ -1260,6 +1261,10 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         if result["leave"]:
             visit["status"], visit["ended_at"] = "completed", self._now()
             visit["end_reason"] = result["say"] if outing_enabled(visit) else "访客已告别归家"
+            self._prepare_departure(visit)
+            if visit.get("departure") and result["say"]:
+                row = visit["log"][first_log]  # This signed step logged its own speech first.
+                visit["departure"]["friend_leave_seq"] = row["seq"]
             self._clear_decision_wait(visit)
 
     @staticmethod
@@ -1497,6 +1502,9 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
                 visit["guest_cooperation_seen"] = [item["id"] for item in current if item["id"] in seen]
         self._append(visit, sender, "say", result["say"])
         self._append(visit, sender, "action_plan", result["action"] or (result.get("action_step") or {}).get("description", ""))
+        if (director_enabled(visit) and result["action"] and not result.get("leave")
+                and not visit.get("outing") and not visit.get("outing_offer") and not activity_offer(visit, result, now)):
+            visit["log"][-1]["theater_in_place"] = True
         visit["turns"][sender] += 1
         if (sender == self._local_id(visit)
                 and visit.get("decision_experience_seq", 0) >= visit.get("local_experience_seq", 0)):
@@ -2017,7 +2025,8 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
             had_experience = visit.get("local_experience_pending") or visit.get("remote_experience_pending")
             self._record_turn(visit, visit["host_id"], result)
             shared = visit.get("shared_activity") or {}
-            publish = bool(had_experience or shared.get("action_steps") or shared.get("milestones"))
+            publish = bool(had_experience or shared.get("action_steps") or shared.get("milestones")
+                           or theater_enabled(visit) and visit["next_actor"] == visit["guest_id"])
             if result["leave"]:
                 await self._finish(visit, "completed", result["say"])
             else:

@@ -9,6 +9,7 @@ import unittest
 
 from core.background_budget import record_background_admission
 from core.visits.protocol import clean_decision
+from core.visits.snapshots import validate_snapshot
 from core.visits.theater import SCENE_SECONDS, theater_context
 from tests import test_visit_shared_flow_20261113 as fixture
 
@@ -90,6 +91,17 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(self.b.clock.now() + 420, deadline)
         self.assertEqual(self.b.service._shared_choice_issue(host, proposed, self.b.clock.now()), "")
 
+    async def test_pre_arrival_legacy_scene_offer_fits_the_short_scene_clock(self):
+        self.a.llm.replies = ['{"accept":true,"say":"可以来看看你的盒子吗？"}']
+        self.b.llm.replies = ['{"accept":true,"say":"来吧。","scene":{"place":"书房","activity":"试开谜题盒"}}']
+        pending = await self.a.service.invite(self.scope, self.peer_id, manual=True)
+        visit_id = pending["id"]
+        await self.b.service._advance(visit_id)
+        host = self.b.service._state["visits"][visit_id]
+        self.assertEqual(host["status"], "active")
+        self.assertEqual(host["outing_offer"]["minutes"], 5)
+        self.assertNotIn("outing", host)
+
     async def test_old_neighbor_falls_back_to_old_visit_without_new_runtime(self):
         self.b.service.config = replace(self.b.service.config, theater_enabled=False)
         self.a.llm.replies = ['{"accept":true,"say":"来坐坐。"}']
@@ -145,7 +157,8 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.b.service.tick()
         self.assertEqual(calls, ["opening", "turn"])
         self.assertEqual(host["next_actor"], host["guest_id"])
-        self.assertTrue(host["shared_activity"]["done"])
+        self.assertFalse(host["shared_activity"]["done"])
+        self.assertEqual(theater_context(host, self.b.clock.now())["phase"], "playing")
         self.assertEqual(host["log"], guest["log"])
         self.assertFalse(any("铅笔夹在中间" in row["text"] for row in guest["log"]))
         self.assertEqual(set(host["shared_activity"]["milestones"][-1]["actions"]),
@@ -161,6 +174,80 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["opening", "turn", "edition"])
         self.assertEqual(guest["theater_edition"], host["theater_edition"])
         self.assertEqual(host["theater_edition"]["title"], "纸狼的牙")
+
+    async def test_theater_turns_in_one_room_publish_signed_actions_and_a_reply_to_guest_leave(self):
+        stages = []
+
+        async def director(_scope, stage, snapshot):
+            if stage == "opening":
+                return {"event": "插排歪在椅脚旁，细线绕在杯柄上。"}
+            if stage == "edition":
+                return {}
+            self.assertTrue(snapshot["_director_in_place"])
+            self.assertFalse(snapshot["_director_may_finish"])
+            stages.append(snapshot["_director_ready"])
+            if len(stages) == 1:
+                return {"summary": "抬起插排后细线松开，露出还没拆的布丁。", "done": True,
+                        "action_ids": [actions["id"] for actions in snapshot["_director_ready"]]}
+            return {"summary": "布丁到了桌子中央，撕开的盖子朝向两边的杯子。",
+                    "action_ids": [action["id"] for action in snapshot["_director_ready"]]}
+
+        self.a.port.direct_scene = self.b.port.direct_scene = director
+        self.a.llm.replies = ['{"accept":true,"say":"我带布丁过来。"}']
+        self.b.llm.replies = ['{"accept":true,"say":"好，杯子还摆在桌边。"}']
+        pending = await self.a.service.invite(self.scope, self.peer_id, manual=True)
+        visit_id = pending["id"]
+        await self.b.service._advance(visit_id)
+        await self.a.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.b.service._advance(visit_id)
+        host, guest = [world.service._state["visits"][visit_id] for world in (self.b, self.a)]
+        self.a.llm.default_reply = '{"action":"从地上抬起插排","say":"先别碰杯子。"}'
+        await self.a.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(guest["log"], host["log"])
+        self.assertEqual(host["log"][-1]["kind"], "result")
+        choice = host["log"][-1]["action_seqs"][0]
+        self.assertEqual(host["log"][choice - 1]["text"], "从地上抬起插排")
+        self.assertEqual(host["log"][choice - 1]["actor_id"], host["guest_id"])
+        self.assertNotIn("theater_done", host["log"][-1])
+        self.assertEqual(host["next_actor"], host["host_id"])
+        forged = self.b.service._wire(host)
+        forged["log"][-1]["action_seqs"] = [1]
+        with self.assertRaises(ValueError):
+            validate_snapshot(guest, forged, now=self.b.clock.now())
+        self.b.llm.default_reply = '{"say":"茶先不管，猫爪给你。"}'
+        await self.b.service._advance(visit_id)
+        self.assertEqual(guest["log"], host["log"])
+        self.assertEqual(host["log"][-1]["text"], "茶先不管，猫爪给你。")
+        self.a.llm.default_reply = '{"action":"把布丁往桌子中间挪，撕开盖子","say":"谁说我不分。"}'
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.a.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(len(stages), 2)
+        self.assertEqual(host["log"][-1]["text"], "布丁到了桌子中央，撕开的盖子朝向两边的杯子。")
+        self.assertEqual(guest["log"], host["log"])
+        self.b.llm.default_reply = '{"say":"你分吧。先说好，我要有猫爪尖的那半。"}'
+        await self.b.service._advance(visit_id)
+        self.a.llm.default_reply = '{"say":"剩下这只猫爪归你，我走啦。","leave":true}'
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.a.service._advance(visit_id)
+        self.assertEqual(host["status"], "completed")
+        self.assertEqual(host["departure"]["state"], "pending")
+        self.b.llm.default_reply = '{"say":"下次插排给你留在桌上。"}'
+        await self.b.service._notify_end(visit_id)
+        task = self.b.service._departure_tasks.get(visit_id)
+        if task:
+            await task
+            await self.b.service._notify_end(visit_id)
+        self.assertEqual(guest["log"], host["log"])
+        self.assertEqual(host["log"][-1]["text"], "下次插排给你留在桌上。")
+        self.assertEqual(host["log"][-1]["actor_id"], host["host_id"])
+        quoted = "剩下这只猫爪归你，我走啦。"
+        self.assertEqual(sum(row["text"] == quoted for row in host["log"]), 1)
+        self.assertEqual(json.loads(self.b.llm.calls[-1]["prompt"])["departure_context"]["friend_farewell"], quoted)
 
     async def test_giving_the_edition_its_own_delivery_does_not_wait_for_the_editor(self):
         visit_id, host, guest = await self.start_play()

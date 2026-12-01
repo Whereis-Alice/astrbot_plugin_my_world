@@ -192,7 +192,74 @@ def test_unedited_play_keeps_the_change_that_sets_up_the_last_line():
             for i, (actor, kind, words) in enumerate(lines, start=1)]
     picked = [row["text"] for row in visit_theater_excerpt(visit(rows, theater_version=1))]
     assert picked[-2:] == [row[2] for row in lines[-2:]]
-    assert len(picked) <= 11
+    assert len(picked) <= 20
+
+
+def test_finished_edition_preserves_invitation_choice_reply_and_actual_result():
+    lines = [
+        ("away:alice", "invitation", "我带了蜜红豆，能去找你吗？"),
+        ("home:isla", "say", "我本来就在等水开，来吧。"),
+        ("home:isla", "event", "热气把杯盖顶起了一条缝。"),
+        ("away:alice", "say", "先吃咸的，我把甜的留到最后。"),
+        ("home:isla", "say", "好，去阳台，那里风小。"),
+        ("home:isla", "action_plan", "把海苔放进托盘，端到阳台。"),
+        ("away:alice", "say", "我把蜜红豆也拿上。"),
+        ("home:isla", "activity", "在阳台分海苔和蜜红豆"),
+        ("home:isla", "milestone", "托盘落在矮桌上，两只茶杯还冒着汽，海苔袋没拆。"),
+        ("away:alice", "say", "甜的留到最后，谁偷吃谁请下一壶。"),
+    ]
+    rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": words}
+            for i, (actor, kind, words) in enumerate(lines, start=1)]
+    source = visit(rows, theater_version=1, outing={"place": "香草阳台", "activity": lines[7][2]},
+                   theater_edition={"title": "甜的留到最后", "rows": [3, 4, 9, 10]})
+    excerpt = visit_theater_excerpt(source)
+    assert [row["text"] for row in excerpt] == [row["text"] for row in rows]
+    assert excerpt[0]["name"] == "爱丽丝"
+    assert excerpt[5]["type"] == "intent"
+    assert excerpt[-2]["type"] == "result"
+    html = render_visit_card_html(build_visit_card_pages(source, compact=True)[0])
+    assert html.index(lines[0][2]) < html.index(lines[6][2]) < html.index(lines[-1][2])
+
+
+def test_scene_with_an_unresolved_action_keeps_the_plan_attributed_and_marks_the_open_end():
+    rows = [
+        {"seq": 1, "actor_id": "away:alice", "kind": "invitation", "text": "想来借个插座。"},
+        {"seq": 2, "actor_id": "home:isla", "kind": "say", "text": "过来吧。"},
+        {"seq": 3, "actor_id": "home:isla", "kind": "event", "text": "电线绕在杯把上。"},
+        {"seq": 4, "actor_id": "home:isla", "kind": "action_plan", "text": "把线从杯把上解开。"},
+        {"seq": 5, "actor_id": "away:alice", "kind": "say", "text": "先别碰那杯茶，我得走了。"},
+    ]
+    source = visit(rows, theater_version=1, theater_edition={"title": "一圈电线", "rows": [2, 3, 5]})
+    excerpt = visit_theater_excerpt(source)
+    assert [row["text"] for row in excerpt[:-1]] == [row["text"] for row in rows]
+    assert excerpt[3]["name"] == "艾拉"
+    assert excerpt[3]["type"] == "intent"
+    assert excerpt[-1]["kind"] == "scene_note"
+    assert excerpt[-1]["type"] == "chronicle"
+    assert excerpt[-1]["side"] == "shared"
+    html = render_visit_card_html(build_visit_card_pages(source, compact=True)[0])
+    assert html.index(rows[-1]["text"]) < html.index(excerpt[-1]["text"])
+
+
+def test_long_play_keeps_both_verified_farewells_even_when_the_editor_did_not_see_them():
+    host, guest = "home:isla", "away:alice"
+    rows = [{"seq": 1, "actor_id": guest, "kind": "invitation", "text": "能去你的工作间吗？"}]
+    rows.extend({"seq": index, "actor_id": host if index % 2 == 0 else guest, "kind": "say",
+                 "text": f"还在看这张纸，已经试了第{index}次。"} for index in range(2, 38))
+    rows += [
+        {"seq": 38, "actor_id": host, "kind": "milestone", "text": "两张纸都卡进了相框。"},
+        {"seq": 39, "actor_id": host, "kind": "say", "at": 1793660400, "text": "相框就留在这里，等你下次来。"},
+        {"seq": 40, "actor_id": guest, "kind": "say", "at": 1793660401, "text": "我走了，下一张会带蓝色的。"},
+    ]
+    source = visit(rows, theater_version=1, host_id=host, guest_id=guest,
+                   theater_edition={"title": "相框", "rows": list(range(2, 14))},
+                   departure_farewells={row["actor_id"]: {**row, "log_seq": row["seq"]} for row in rows[-2:]})
+    excerpt = visit_theater_excerpt(source)
+    assert 13 < len(excerpt) <= 20
+    assert excerpt[0]["text"] == rows[0]["text"]
+    assert [row["text"] for row in excerpt[-3:]] == [row["text"] for row in rows[-3:]]
+    assert [row["name"] for row in excerpt[-2:]] == ["艾拉", "爱丽丝"]
+    assert len(text := "".join(row["text"] for row in excerpt)) <= 1600 and text
 
 
 def test_ongoing_and_unaccepted_offers_cannot_be_presented_as_a_shared_trip():

@@ -19,17 +19,13 @@ _CALL = (
 )
 
 _TURN = (
-    "短剧的材料就是两人实际说过的话、各自行动或环境的确切变化。你只接眼前这一拍，不写整集。"
-    "没定下活动时，提出一件马上有得玩的具体事。玩什么可以协商，两人的兴趣也可以不一样。"
-    "看scene_opening和confirmed_log里的环境变化。接它留下的选择，或按你的性格拒绝；不必照读场景说明。"
-    "每次只做一个有分量的选择：给出新线索、真的动手、改变玩法、在对方没想到的地方停一下，或用一句话挑破她没明说的事。"
-    "对方留给你决定时，按你自己的偏好直接定下来，或者开出自己的条件。已经试过的办法不必再试一遍。"
-    "没有必要逐步演完拿起、看一看、确认看完。一次动作可包含你能连贯做完的小段；把下一步真正的选择留给朋友。"
-    "访客也能先开口、发明玩法和拒绝已有方案；东道主不能给朋友指定反应或替她交出动作。"
-    "提出新outing时可选event，写一句抵达就会遇到的可感知变化，让双方有不止一种应对。活动自然形成时可以省略。"
-    "若有一件已发生的变化，新反应直接接它。有一个够好的结果之后就可以离开，不必继续宣判、总结或另开一件事。"
-    "东道主形成共同场面结果时写可观察的变化，引用它所依据的动作，用第三人称或直接写台上的物件。"
-    "只有真实值得等的事情才安排停顿，新动作耗时按它本身估算。没有话可说、没有事可做，想走就走。"
+    "opening留着来意和最初的变化，confirmed_log是眼前的经过。用它们接眼前这一拍，不写整集。"
+    "要是朋友带了东西或提了个主意，当场试一次，或者提出你自己有意思的用法。东道主可提议就在原处开始，不用安排转场。"
+    "可以选不一样的玩法，直接动手，反悔或让朋友决定下一件事。已讨论的内容不必再确认。"
+    "一个动作可以做完你能连贯做的小段。拿杯子、移托盘、拆袋子可以合成一步，真正需要朋友决定的地方才停下。"
+    "访客和东道主都能给出主意，也都能拒绝。想继续眼前的事就接具体行动，只有确实想等才安排停顿。"
+    "东道主根据可结算动作写具体可见的变化。准备好道具只是开局；真正试过、失败、改玩法或两人有明确决定，才有这件事的结果。"
+    "角色可以在任何时候离开。自然收场时，留一句跟朋友刚说的话或开头那件东西有关的反应，按你的习惯说。"
 )
 
 _SETTLEMENT = (
@@ -43,7 +39,13 @@ _KEYS = frozenset({"phase", "role", "self", "friend", "confirmed_log", "current_
                    "host_places", "recent_personal_activities", "recent_personal_practice", "outing", "outing_offer",
                    "shared_activity", "decision_capabilities", "visit_incident", "departure_context",
                    "review_of_ended_visit", "outing_requests", "failed_unexecuted_choice", "scene_stage",
-                   "personal_activity_intent", "local_chat_experiences"})
+                   "personal_activity_intent", "local_chat_experiences", "opening", "last_result"})
+
+_CLOSING = (
+    "相处快到末尾了。回到开头那件具体的事，眼前还可以完成的就做完手上这一小步。"
+    "如果事情已变了，接实际结果；来不及也可以照性格作罢、拿走自己的东西，或留一句真正对朋友说的话。"
+    "无需再安排新活动，也不用替任何人答应或给共同结果盖章。"
+)
 
 
 def drama_rules(phase: str, context: dict) -> str:
@@ -54,8 +56,7 @@ def drama_rules(phase: str, context: dict) -> str:
     if phase == "scene":
         return _CORE + "只呈现可以观察到的现场变化。结算只依据两人的已确认动作，不增加他人的选择。"
     if context.get("phase") == "closing":
-        return _CORE + ("这段相处快结束了。现在能处理的就按你喜欢的方式定下来，对已发生的变化给出自己的反应。"
-                        "一句话或一个动作就可以收住，不换题，也不用总结感想。")
+        return _CORE + _CLOSING
     return _CORE + _TURN
 
 

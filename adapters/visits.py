@@ -30,8 +30,9 @@ from ..core.visits.decisions import FORMAT_ISSUES, VisitDecisionError, record_de
 from ..core.visits.protocol import clean_action_control, clean_action_step, clean_outing_offer, clean_pause, clean_scene_update
 from ..core.visits.activities import action_capacity, activity_context
 from ..core.visits.intent import activity_intent_context, clean_activity_intent
+from ..core.visits.outings import THEATER_ACTIVITY_MINUTES
 from ..core.visits.routing import MAX_CONTEXTS
-from ..core.visits.theater import theater_context, theater_enabled, theater_pause_default
+from ..core.visits.theater import SCENE_SECONDS, theater_context, theater_deadline, theater_enabled, theater_pause_default
 from ..core.background_budget import capture_background_admission
 from ..core.planner import same_plan
 from .visit_cards import VisitCardActorMixin
@@ -604,10 +605,19 @@ class VisitActorPort(VisitCardActorMixin):
                 materials["failed_unexecuted_choice"] = failed
             if staged:
                 rhythm = theater_context(visit, reviewed_at)
-                if phase == "turn":
-                    event = next((row.get("text") for row in reversed(visit.get("log", []))
-                                  if row.get("kind") == "event"), None)
-                    materials["scene_opening"] = _text(event, 240)
+                if phase in {"turn", "departure"}:
+                    signed_log = visit.get("log", [])
+                    invitation = next((row for row in signed_log if row.get("kind") == "invitation"), {})
+                    events = [_text(row.get("text"), 240) for row in signed_log if row.get("kind") == "event"]
+                    last_result = next((_text(row.get("text"), 240) for row in reversed(signed_log)
+                                        if row.get("kind") in {"milestone", "result", "outcome"}), "")
+                    materials["opening"] = {key: value for key, value in {
+                        "invitation": _text(invitation.get("text"), 220),
+                        "speaker": speaker(invitation) if invitation else "",
+                        "first_event": events[0] if events else "",
+                    }.items() if value}
+                    materials["scene_opening"] = events[-1] if events else ""
+                    materials["last_result"] = last_result
                 materials = drama_materials(materials, rhythm)
                 rules = drama_rules(phase, rhythm)
             else:
@@ -782,6 +792,9 @@ class VisitActorPort(VisitCardActorMixin):
                       and row.get("requires_peer")],
                   "ready_action_ids": list(shared.get("ready_action_ids", [])) if host else [],
                   "traveling": shared.get("traveling") is True}
+        if theater_enabled(visit) and phase in {"propose", "receive", "turn"}:
+            ceiling = min(theater_deadline(visit) or now + SCENE_SECONDS, visit.get("expires_at", math.inf))
+            result["scene_available_seconds"] = max(0, math.floor(ceiling - now))
         if host and phase == "turn" and outing:
             result["scene_update_limits"] = {"summary_chars": 500, "action_ids": 12,
                                               "objects": 8, "pending": 8, "item_chars": 160}
@@ -1032,6 +1045,10 @@ class VisitActorPort(VisitCardActorMixin):
                 rules += ('当前只在电话邀约，个人动作不要当成共同活动的action_step。'
                           '东道主愿意接待时可以同时自由提出outing:{place,activity,minutes,travel_seconds?}，'
                           'place和activity须由你自己具体选择；朋友独立接受之后才开始，台词不是双方已经确认的依据。')
+            if theater_enabled(visit):
+                rules += ('想先约好玩法时用outing，minutes写实际需要的短时长（例如5）。'
+                          '活动时间加路途须留在scene_available_seconds内，还要给对方答复留时间。'
+                          '可以先接电话，双方见面再商量做什么；电话中不要写现场动作。')
             return rules
         if phase == "finish":
             return ('本阶段只用reflection留一句自己的感受，可选promise；只根据已确认经过，不补写新的对话。'
@@ -1046,6 +1063,9 @@ class VisitActorPort(VisitCardActorMixin):
             common = ('本阶段只决定本人的下一步，say/thought/reflection可省略；'
                       '只用decision_capabilities中当前可用的条件，想告别时仍可leave:true。'
                       '文字字段使用字符串；布尔选择使用true/false，时间使用数字。')
+            if theater_enabled(visit):
+                common += ('改约时把路途和活动时间都算进scene_available_seconds，并给对方留出答复时间。'
+                           '时间紧就把眼前的一步做完。')
             if capabilities.get("pending_offer"):
                 return (common + '朋友提出了尚未共同确认的outing_offer，本轮先独立给outing_accept:true或false。'
                         '同意后可附本人准备做的action_step，其动作会按新活动抵达时间开始；'
@@ -1054,9 +1074,12 @@ class VisitActorPort(VisitCardActorMixin):
                         '不同意时可用say提出自己的其他想法，不能把原提议写成正在共同进行。'
                         '示例不代表选择。结构示例：{"outing_accept":true,"say":"你自己的答复"}。')
             if not capabilities.get("confirmed_activity"):
+                in_place = ('要在原地直接做眼前的一小步时，用action写你本人现在选做的具体动作。'
+                            '只写本人能自己做的事，导演据此呈现变化。') if visit.get("director_version") == 1 else ""
                 if capabilities.get("role") == "host":
                     return (common + '双方已经见面，但尚未共同确认活动；这一轮就可自由提出第一段outing，'
                             '不用等一个不存在的活动结束。可以只是交流，也可以自主选任何合理地点和事情。'
+                            + in_place +
                             '本轮不单独提交action_step、action_control或scene_update；'
                             '若提出outing，可同时附自己的action_step，等待朋友独立接受后开始。'
                             'action_step:{description,seconds,waiting,requires_peer}，描述用字符串、秒数用数字、后两项用布尔值；'
@@ -1064,7 +1087,8 @@ class VisitActorPort(VisitCardActorMixin):
                             '结构示例：{"outing":{"place":"你自己选的具体地点","activity":"你自己想做的事情","minutes":10}}。')
                 return (common + '双方已经见面，但没有outing，也没有待确认的outing_offer。'
                         '可以用say自由建议想一起做的任何事情、接朋友的话或稍候，由东道主提出具体outing再各自决定。'
-                        '现在不提交action_step、action_control、scene_update或outing_accept，必要时用action简短表达本人打算，'
+                        + (in_place or '必要时用action简短表达本人打算。') +
+                        '现在不提交action_step、action_control、scene_update或outing_accept，'
                         '但不能说成共同活动已执行或已有结果。'
                         '结构示例：{"say":"你想对朋友说的原话"}；想稍候可用{"continue_activity":true,"pause_minutes":0.5}。')
             rules = common + '已有双方确认的outing，可以继续交流和自主行动；continue_activity:true保留这段活动。'
@@ -1131,7 +1155,8 @@ class VisitActorPort(VisitCardActorMixin):
         default_pause = theater_pause_default(visit or {}, value)
         result = {"accept": value.get("accept") is True, "leave": value.get("leave") is True,
                   "activity_intent": clean_activity_intent(value.get("activity_intent")),
-                  "outing": clean_outing_offer(value.get("outing"), default_pause=default_pause),
+                  "outing": clean_outing_offer(value.get("outing"), default_pause=default_pause,
+                      default_minutes=THEATER_ACTIVITY_MINUTES if theater_enabled(visit or {}) else 45),
                   "action_step": clean_action_step(value.get("action_step")),
                   "action_control": clean_action_control(value.get("action_control")),
                   "scene_update": clean_scene_update(value.get("scene_update")),

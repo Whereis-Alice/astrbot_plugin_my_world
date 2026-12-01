@@ -108,6 +108,26 @@ class OutageRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(visit["log"], before)
         self.assertFalse(defer_decision(visit, cursor, category="provider", now=visit["expires_at"]))
 
+    async def test_short_scene_can_get_its_first_response_after_repeated_provider_errors(self):
+        for service in (self.a, self.b):
+            service.config = replace(service.config, theater_enabled=True)
+        visit_id, visit = await self.host_turn()
+        self.assertEqual(visit["theater_version"], 1)
+        before = copy.deepcopy(visit["log"])
+        attempts = self.fail_then_resume(self.b_actor, "provider", failures=4, phase="turn")
+        first = self.now
+        for delay in (30, 60, 120, 120):
+            await self.b._advance(visit_id)
+            self.assertEqual(visit["log"], before)
+            self.assertEqual(visit["model_retry"]["next_at"], self.now + delay)
+            self.now += delay
+        await self.b._advance(visit_id)
+        self.assertEqual(len(attempts), 5)
+        self.assertEqual(self.now - first, 330)
+        self.assertEqual(visit["log"][:len(before)], before)
+        self.assertEqual([row["text"] for row in visit["log"][len(before):] if row["kind"] == "say"], ["b：turn"])
+        self.assertNotIn("model_retry", visit)
+
     async def test_actual_decision_capacity_failure_saves_exact_issue_and_can_correct(self):
         visit_id, visit = await self.host_turn()
         begin_activity(visit, {"place": "书房", "activity": "自主读书", "minutes": 30}, self.now - 20)

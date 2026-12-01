@@ -34,6 +34,9 @@ def theater_material_progress(row: dict) -> bool:
 
 
 def _closing_deadline(visit: dict, deadline: float) -> float:
+    scene_end = _in_place_ending(visit)
+    if scene_end is not None:
+        deadline = min(deadline, scene_end["at"] + CLOSING_SECONDS)
     shared = visit.get("shared_activity") or {}
     if shared.get("done"):
         completed = next((row for row in shared.get("milestones", [])
@@ -41,6 +44,12 @@ def _closing_deadline(visit: dict, deadline: float) -> float:
         if completed is not None:
             deadline = min(deadline, completed["at"] + CLOSING_SECONDS)
     return min(deadline, visit.get("expires_at", deadline))
+
+
+def _in_place_ending(visit: dict):
+    return next((row for row in reversed(visit.get("log", ())) if row.get("kind") == "result"
+                 and row.get("actor_id") == visit.get("host_id") and row.get("theater_done") is True
+                 and type(row.get("at")) in {int, float} and math.isfinite(row["at"])), None)
 
 
 def theater_end(visit: dict, now: float) -> float | None:
@@ -86,8 +95,10 @@ def theater_context(visit: dict, now: float) -> dict:
         deadline = _closing_deadline(visit, deadline)
     remaining = max(0, math.ceil(deadline - now))
     turns = theater_turns(visit)
-    finished_activity = (visit.get("shared_activity") or {}).get("done") is True
+    finished_activity = ((visit.get("shared_activity") or {}).get("done") is True
+                         or _in_place_ending(visit) is not None)
     closing = finished_activity or turns >= CLOSING_TURNS or remaining <= CLOSING_SECONDS
-    return {"phase": "closing" if closing else "playing" if outing else "opening",
+    playing = bool(outing or visit.get("director_opened") and turns)
+    return {"phase": "closing" if closing else "playing" if playing else "opening",
             "remaining_seconds": remaining, "turns": turns,
             "activity_complete": finished_activity}

@@ -5,10 +5,14 @@ import copy
 import math
 
 from .decisions import FORMAT_ISSUES, RETRYABLE, WAITING
+from .theater import theater_enabled
 
 DELAYS = (30, 60)
 WAIT_DELAYS = (30, 60, 120, 300)
 ACTIVE_DELAYS = DELAYS + (300, 600, 900)
+# Keep the same request ceiling. A twenty-minute cooldown consumes most of
+# a thirty-minute scene before either actor has a chance to use the opening.
+THEATER_ACTIVE_DELAYS = DELAYS + (120, 120, 180)
 
 
 def recovery_basis(visit: dict, cursor: dict) -> dict:
@@ -128,7 +132,7 @@ def defer_decision(visit: dict, cursor: dict, *, category: str, now: float, cand
     if category not in RETRYABLE:
         return False
     active = _active_recovery(visit, cursor) and category in {"timeout", "provider"}
-    delays = ACTIVE_DELAYS if active else DELAYS
+    delays = (THEATER_ACTIVE_DELAYS if theater_enabled(visit) else ACTIVE_DELAYS) if active else DELAYS
     if waiting:
         attempts = min(len(WAIT_DELAYS), (previous.get("attempts", 0) if previous.get("waiting") else 0) + 1)
         delay = WAIT_DELAYS[attempts - 1]

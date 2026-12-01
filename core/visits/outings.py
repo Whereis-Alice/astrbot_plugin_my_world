@@ -10,6 +10,7 @@ from .activities import begin_shared_activity
 from .theater import theater_enabled, theater_material_progress
 
 OUTING_VERSION = 1
+THEATER_ACTIVITY_MINUTES = 5
 CHECKPOINT_LEASE_SECONDS = 3600
 CONTACT_LEASE_VERSION = 1
 QUIET_CLOCK_VERSION = 2
@@ -116,13 +117,14 @@ def activity_waiting(visit: dict, now: float) -> bool:
     return bool(outing_enabled(visit) and activity and quiet_until > now and not pending_outing_requests(visit))
 
 
-def proposed_activity(decision: dict) -> dict:
+def proposed_activity(decision: dict, *, default_minutes: float = 45) -> dict:
     """Legacy-shaped model scenes still describe a real choice, not a made-up fallback."""
-    offer = clean_outing_offer(decision.get("outing"))
+    offer = clean_outing_offer(decision.get("outing"), default_minutes=default_minutes)
     if offer:
         return offer
     scene = decision.get("scene") or {}
-    return clean_outing_offer({**scene, "minutes": 45, "pause_minutes": decision.get("pause_minutes", 5)})
+    return clean_outing_offer({**scene, "pause_minutes": decision.get("pause_minutes", 5)},
+                             default_minutes=default_minutes)
 
 
 def activity_offer(visit: dict, decision: dict, now: float) -> dict:
@@ -130,7 +132,7 @@ def activity_offer(visit: dict, decision: dict, now: float) -> dict:
     current = visit.get("outing") or {}
     if decision.get("continue_activity") and current:
         return {}
-    offer = proposed_activity(decision)
+    offer = proposed_activity(decision, default_minutes=THEATER_ACTIVITY_MINUTES if theater_enabled(visit) else 45)
     if not current or not offer or offer.get("return_after") or offer.get("travel_seconds"):
         return offer
 

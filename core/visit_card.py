@@ -39,39 +39,62 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def confirmed_visit_farewell(visit: dict) -> bool:
-    """Use receipt/log or explicit saved leave proof, never wording inference."""
-    actors = {visit.get("host_id"), visit.get("guest_id")}
-    if len(actors) != 2 or any(not isinstance(actor, str) or not actor for actor in actors):
-        return False
+def _farewell_sources(visit: dict, actors: set[str]) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Each farewell points back to a line already present in the public log."""
     rows = [row for row in visit.get("log", []) if isinstance(row, dict)]
     receipts = visit.get("departure_farewells") or {}
-    if isinstance(receipts, dict) and all(
-            isinstance(receipts.get(actor), dict)
-            and receipts[actor].get("actor_id") == actor
-            and type(receipts[actor].get("log_seq")) is int and receipts[actor]["log_seq"] > 0
-            and type(receipts[actor].get("at")) in {int, float} and math.isfinite(receipts[actor]["at"])
-            and any(row.get("seq") == receipts[actor].get("log_seq") and row.get("actor_id") == actor
-                    and row.get("kind") == "say" and bool(_text(row.get("text")))
-                    and row.get("text") == receipts[actor].get("text")
-                    and row.get("at") == receipts[actor].get("at") for row in rows)
-            for actor in actors):
-        return True
+    recorded = {}
+    if isinstance(receipts, dict):
+        for actor in actors:
+            receipt = receipts.get(actor)
+            if (not isinstance(receipt, dict) or receipt.get("actor_id") != actor
+                    or type(receipt.get("log_seq")) is not int or receipt["log_seq"] <= 0
+                    or type(receipt.get("at")) not in {int, float} or not math.isfinite(receipt["at"])
+                    or not _text(receipt.get("text"))):
+                continue
+            row = next((row for row in rows if row.get("actor_id") == actor and row.get("kind") == "say"
+                        and row.get("seq") == receipt["log_seq"] and row.get("at") == receipt["at"]
+                        and row.get("text") == receipt["text"]), None)
+            if row:
+                recorded[actor] = row
     outing = visit.get("outing") or {}
     planned = outing.get("farewells") or {}
-    if isinstance(planned, dict) and outing.get("return_agreed") is True and all(
-            _text(planned.get(actor)) and any(row.get("actor_id") == actor and row.get("kind") == "say"
-                                            and row.get("text") == planned[actor]
-                                            and row.get("at") == outing.get("until") for row in rows)
-            for actor in actors):
+    kept_plans = {}
+    if isinstance(planned, dict) and outing.get("return_agreed") is True:
+        for actor in actors:
+            words = planned.get(actor)
+            if not _text(words):
+                continue
+            row = next((row for row in reversed(rows) if row.get("actor_id") == actor and row.get("kind") == "say"
+                        and row.get("at") == outing.get("until") and row.get("text") == words), None)
+            if row:
+                kept_plans[actor] = row
+    return recorded, kept_plans
+
+
+def confirmed_farewell_rows(visit: dict) -> set[int]:
+    actors = (visit.get("host_id"), visit.get("guest_id"))
+    if not all(isinstance(actor, str) and actor for actor in actors) or actors[0] == actors[1]:
+        return set()
+    recorded, kept_plans = _farewell_sources(visit, set(actors))
+    return {row["seq"] for row in (kept_plans | recorded).values() if type(row.get("seq")) is int}
+
+
+def confirmed_visit_farewell(visit: dict) -> bool:
+    """Use receipt/log or explicit saved leave proof, never wording inference."""
+    actors = (visit.get("host_id"), visit.get("guest_id"))
+    if not all(isinstance(actor, str) and actor for actor in actors) or actors[0] == actors[1]:
+        return False
+    recorded, kept_plans = _farewell_sources(visit, set(actors))
+    if len(recorded) == 2 or len(kept_plans) == 2:
         return True
     if visit.get("departure_version") or visit.get("departure") or visit.get("departure_progress"):
         return False
     decision = visit.get("decision") or {}
     own = visit.get("guest_id") if visit.get("role") == "guest" else visit.get("host_id")
     return bool(isinstance(decision, dict) and decision.get("leave") is True and _text(decision.get("say"))
-                and any(row.get("actor_id") == own and row.get("kind") == "say"
-                        and row.get("text") == decision["say"] for row in rows))
+                and any(isinstance(row, dict) and row.get("actor_id") == own and row.get("kind") == "say"
+                        and row.get("text") == decision["say"] for row in visit.get("log", [])))
 
 
 def visit_card_status(visit: dict, *, now: float | None = None) -> str:
@@ -255,6 +278,8 @@ def _entries(visit: dict, zone: tzinfo, *, merge_steps: bool = True) -> list[dic
                          "activity": "一起做的事", "event": "途中小事", "result": "发生的结果",
                          "outcome": "发生的结果", "milestone": "发生的结果",
                          "action_control": "行动调整"}.get(kind, "共同经历")}
+        if kind == "result" and isinstance(row.get("action_seqs"), list):
+            entry["action_seqs"] = row["action_seqs"]
         if kind == "arrival":
             # The system's stock arrival sentence is represented by the neutral
             # milestone, just as in the journal reader. Keep any actual detail.
@@ -335,15 +360,26 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
                     and all(type(seq) is int for seq in edition_rows) else None)
     if not edition_rows:
         title = ""
-    rows = _entries(visit, zone, merge_steps=not edition_rows)
+    staged = theater and (visit.get("theater_version") == 1 or bool(edition_rows))
+    rows = _entries(visit, zone, merge_steps=not staged)
     if theater:
         if title:
             base.update(title=title, activity=place)
         elif len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        rows = theater_moments(rows, activity, staged=visit.get("theater_version") == 1, edition_rows=edition_rows)
+        unresolved = staged and any(row["kind"] == "action_plan" for row in rows) and not any(
+            row["category"] == "result" for row in rows)
+        farewells = visit.get("farewell_rows")
+        farewell_rows = ({seq for seq in farewells if type(seq) is int} if isinstance(farewells, list)
+                         else confirmed_farewell_rows(visit))
+        rows = theater_moments(rows, activity if not title else "", staged=staged,
+                               edition_rows=edition_rows, farewells=farewell_rows)
         if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
             base["end_reason"] = ""
+        if unresolved and rows:
+            rows.append({"category": "chronicle", "kind": "scene_note", "kind_class": "record",
+                         "side": "shared", "seq": None, "day": "", "movement": 3,
+                         "parts": [{"type": "chronicle", "label": "", "text": "相处结束时，手边的动作只留下了打算。"}]})
     if not rows:
         rows = [{"category": "chronicle", "kind": "empty", "kind_class": "empty", "side": "shared", "tag": "相见记录",
                  "seq": None, "time": "", "day": "", "continued": False,

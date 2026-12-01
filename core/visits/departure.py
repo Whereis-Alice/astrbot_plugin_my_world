@@ -225,7 +225,7 @@ class VisitDeparture:
             raise ValueError("当前旅程不能接收新的告别")
         quote = self._validate_received_departure(visit, sender, value, sent_at=sent_at)
         if visit["role"] == "host":
-            self._record_departure_farewell(visit, quote)
+            self._record_departure_farewell(visit, quote, reuse=True)
         else:
             receipt = visit.get("departure_farewells", {}).get(sender, {})
             if {k: receipt.get(k) for k in quote} != quote:
@@ -278,10 +278,15 @@ class VisitDeparture:
             visit["calls"][own] += 0 if candidate else 1
             snapshot = copy.deepcopy(visit)
             snapshot["departure_charged"] = not bool(candidate)
+            farewell = next((receipt["text"] for actor, receipt in
+                visit.get("departure_farewells", {}).items() if actor != own), "")
+            seq = state.get("friend_leave_seq")
+            if not farewell and type(seq) is int and 1 <= seq <= len(visit["log"]):
+                row = visit["log"][seq - 1]
+                if row["kind"] == "say" and visit["role"] == "host" and row["actor_id"] == visit["guest_id"]:
+                    farewell = row["text"]
             snapshot["departure_context"] = {"ended_at": visit.get("ended_at"),
-                "end_reason": visit.get("end_reason", ""),
-                "friend_farewell": next((receipt["text"] for actor, receipt in
-                    visit.get("departure_farewells", {}).items() if actor != own), "")}
+                "end_reason": visit.get("end_reason", ""), "friend_farewell": farewell}
             try:
                 await self._save()
             except (Exception, asyncio.CancelledError):

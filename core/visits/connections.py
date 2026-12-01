@@ -187,6 +187,8 @@ class WorldConnections(ConversationRouting):
         # Confirmed logs are append-only. Ledger changes after a visit ends
         # (for example, a late farewell) can append a new closing line.
         revision = (len(rows), rows[-1] if rows else None, visit.get("ended_at"), visit.get("theater_edition"),
+                    tuple((actor, row.get("log_seq")) for actor, row in
+                          (visit.get("departure_farewells") or {}).items()),
                     (visit.get("outing") or visit.get("scene") or {}).get("activity"))
         hit = cached.get(visit_id)
         if hit is None or hit[0] != revision:

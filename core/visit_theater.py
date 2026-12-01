@@ -11,6 +11,10 @@ _UNSETTLED = re.compile(r"尚未|仍未|还没|未完成|未开始|没(?:有)?�
 _QUOTE = re.compile(r'“[^”]{3,}”|「[^」]{3,}」|"[^"\n]{3,}"')
 _HANDOFF = re.compile(r"你来|你先|换你|你按|你接|交给你|你试|你选|你决定|递给你|拿着")
 _DECISION = re.compile(r"改成|改作|我不(?:猜|玩|看|等|试|抢|拆|翻)了|到这[里儿]就|就这么定")
+_CONTACT = {"invitation", "contact_reply"}
+_ACTIONS = {"action", "action_plan", "action_control"}
+_PLAY_ROWS = 20
+_PLAY_CHARS = 1600
 
 
 def _line(moment: dict) -> str:
@@ -26,12 +30,81 @@ def _phrases(value: str) -> set[str]:
     return {value[index:index + 3] for index in range(len(value) - 2)}
 
 
+def _play_moments(moments: list[dict], edition_rows: list[int] | None,
+                  farewells: set[int]) -> list[dict]:
+    """Select whole beats and keep their original order and attribution."""
+    spoken = [i for i, row in enumerate(moments) if row["category"] == "speech"]
+    scenes = [i for i, row in enumerate(moments) if row["kind"] in _SETUP or row["kind"] == "event"]
+    results = [i for i, row in enumerate(moments) if row["kind"] in _RESULTS]
+    opening = scenes[0] if scenes else None
+    result = results[-1] if results else None
+    chosen: set[int] = set()
+    seen: set[tuple[str, str]] = set()
+    remaining = _PLAY_CHARS
+
+    def keep(*indices: int | None) -> None:
+        nonlocal remaining
+        for i in indices:
+            if i is None or i in chosen or len(chosen) >= _PLAY_ROWS:
+                continue
+            row = moments[i]
+            line = _line(row)
+            key = (row["side"] if row["category"] in {"speech", "intent"} else "shared",
+                   _key(line) or line)
+            if len(line) > remaining or key in seen:
+                continue
+            chosen.add(i)
+            seen.add(key)
+            remaining -= len(line)
+
+    # Budget space for the reason to meet, a concrete result, and the real end
+    # before considering the editor's picks or routine dialogue.
+    invitation = next((i for i in spoken if moments[i]["kind"] == "invitation"), None)
+    keep(invitation if invitation is not None else spoken[0] if spoken else opening, result)
+    keep(*(i for i in spoken if moments[i].get("seq") in farewells))
+    if spoken:
+        keep(spoken[-1])
+    keep(opening)
+    if result is not None:
+        evidence = {seq for seq in moments[result].get("action_seqs", ()) if type(seq) is int}
+        keep(*(i for i, row in enumerate(moments) if row.get("seq") in evidence and row["kind"] in _ACTIONS))
+    if spoken:
+        counterpart = next((i for i in spoken if i > spoken[0] and moments[i]["side"] != moments[spoken[0]]["side"]), None)
+        keep(spoken[0], counterpart)
+        if opening is not None:
+            keep(next((i for i in spoken if i > opening), None))
+        # Keep the exchange around the last result, including the words that
+        # make it consequential and a later reaction by either participant.
+        if result is not None:
+            keep(*[i for i in spoken if i < result][-2:], *[i for i in spoken if i > result][:2])
+        else:
+            keep(*spoken[-3:-1])
+        for setup, reply in reversed(list(zip(spoken, spoken[1:]))):
+            if (moments[setup]["side"] != moments[reply]["side"] and _DECISION.search(_line(moments[setup]))
+                    and _phrases(_line(moments[setup])) & _phrases(_line(moments[reply]))):
+                keep(setup, reply)
+                break
+    preferred = set(edition_rows or ())
+    keep(*(i for i, row in enumerate(moments) if row.get("seq") in preferred))
+    keep(*[i for i in spoken if _HANDOFF.search(_line(moments[i]))])
+    if result is not None:
+        keep(*(i for i in range(max(0, result - 4), result) if moments[i]["kind"] in _ACTIONS))
+    keep(*scenes, *results, *spoken)
+    keep(*(i for i, row in enumerate(moments) if row["kind"] in _ACTIONS))
+    ordered = sorted(chosen)
+    closing = result if result != opening else None
+    scene_start = opening if ordered and opening != ordered[0] else None
+    return [{**moments[i], "movement": 3 if closing is not None and i >= closing
+             else 2 if scene_start is not None and i >= scene_start
+             else 1} for i in ordered]
+
+
 def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
-                    edition_rows: list[int] | None = None) -> list[dict]:
+                    edition_rows: list[int] | None = None, farewells: set[int] | None = None) -> list[dict]:
     moments = []
     for entry in entries:
         kind = entry.get("kind")
-        if kind in _DIALOGUE or kind in {"invitation", "contact_reply"}:
+        if kind in _DIALOGUE or kind in _CONTACT:
             if entry["side"] not in {"local", "remote"}:
                 continue
             part_type = "speech"
@@ -41,19 +114,23 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
             part_type = "chronicle"
         elif staged and kind == "action_control" and entry["side"] in {"local", "remote"}:
             part_type = "chronicle"
-        elif edition_rows and kind in {"action", "action_plan"} and entry.get("seq") in edition_rows:
+        elif staged and kind in {"action", "action_plan"}:
             if entry["side"] not in {"local", "remote"}:
                 continue
             part_type = "intent"
         else:
             continue
-        parts = [part for part in entry["parts"] if part["type"] == part_type and len(part["text"]) <= 260]
+        limit = 500 if staged else 260
+        parts = [part for part in entry["parts"] if part["type"] == part_type and len(part["text"]) <= limit]
         if not parts:
             continue
         line = parts[0]["text"]
         if (kind in _SETUP and _key(line) == _key(activity)) or (not staged and kind in _RESULTS and _UNSETTLED.search(line)):
             continue
         moments.append({**entry, "parts": parts[:1]})
+
+    if staged:
+        return _play_moments(moments, edition_rows, farewells or set())
 
     spoken = [i for i, row in enumerate(moments) if row.get("kind") in _DIALOGUE]
     if not spoken:
@@ -63,8 +140,8 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
     results = [i for i in changes if moments[i]["kind"] in _RESULTS]
     chosen: set[int] = set()
     keys: set[str] = set()
-    remaining = 880 if staged else 680
-    limit = 11 if staged else 8
+    remaining = 680
+    limit = 8
 
     def keep(index: int) -> None:
         nonlocal remaining
@@ -87,28 +164,7 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
             keep(counterpart)
         keep(spoken[-1])
 
-    if edition_rows:
-        references = set(edition_rows)
-        for index, row in enumerate(moments):
-            if row.get("seq") in references:
-                keep(index)
-    elif staged:
-        # A late echo can be the payoff to a choice missing from all milestones.
-        for answer, setup in zip(reversed(spoken[1:]), reversed(spoken[:-1])):
-            if (moments[answer]["side"] != moments[setup]["side"] and _DECISION.search(_line(moments[setup]))
-                    and _phrases(_line(moments[setup])) & _phrases(_line(moments[answer]))):
-                keep(setup)
-                keep(answer)
-                break
-        if results:
-            previous = results[-2] if len(results) > 1 else -1
-            decision = next((i for i in reversed(spoken)
-                             if max(previous, results[-1] - 5) < i < results[-1]
-                             and _DECISION.search(_line(moments[i]))), None)
-            if decision is not None:
-                keep(decision)
-
-    if spoken and not edition_rows:
+    if spoken:
         quoted = [i for i in spoken[1:-1] if _QUOTE.search(_line(moments[i]))]
         if quoted and results:
             offer = max(quoted, key=lambda i: max(len(_key(match.group())) for match in _QUOTE.finditer(_line(moments[i]))))
@@ -122,18 +178,7 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
     # made together, carries more of the scene than a nearby recap.
     evidence = [(i, _phrases(_line(moments[i]))) for i in changes]
     selected_spoken = set(spoken)
-    if staged and not edition_rows:
-        # Keep an invitation to act, the other person's reaction and the
-        # visible outcome together. Repeated summaries shouldn't displace them.
-        for index in reversed(spoken[1:-1]):
-            if not _HANDOFF.search(_line(moments[index])):
-                continue
-            reply = next((i for i in spoken if index < i and moments[i]["side"] != moments[index]["side"]), None)
-            result = next((i for i in results if reply is not None and reply <= i <= reply + 4), None)
-            if result is not None:
-                for beat in (index, reply, result):
-                    keep(beat)
-                break
+
     def importance(index: int) -> tuple[int, int, int]:
         row = moments[index]
         line = _line(row)
@@ -148,13 +193,10 @@ def theater_moments(entries: list[dict], activity: str, *, staged: bool = False,
         return 1, 0, -index
 
     eligible = selected_spoken | set(changes)
-    if staged:
-        eligible.update(i for i, row in enumerate(moments) if row["kind"] == "action_control")
     if not eligible:
         eligible.update(i for i, row in enumerate(moments) if row["kind"] in _SETUP)
-    if not edition_rows or len(chosen) < 4:
-        for index in sorted(eligible, key=importance, reverse=True):
-            keep(index)
+    for index in sorted(eligible, key=importance, reverse=True):
+        keep(index)
 
     ordered = sorted(chosen)
     turn = next((i for i in events + results if len(ordered) > 3 and i in ordered[1:-1]), None)

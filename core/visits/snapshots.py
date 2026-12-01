@@ -104,6 +104,20 @@ def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) ->
             if "at" in row and (type(row["at"]) not in {int, float}
                                 or not math.isfinite(row["at"]) or row["at"] < 0):
                 raise ValueError("旅程经过时间无效")
+            if "theater_in_place" in row and (not director_enabled(visit) or row["kind"] != "action_plan"
+                                               or row["theater_in_place"] is not True):
+                raise ValueError("原地动作记录无效")
+            if "action_seqs" in row or "theater_done" in row:
+                references = row.get("action_seqs")
+                if (not director_enabled(visit) or row["kind"] != "result" or row["actor_id"] != visit["host_id"]
+                        or not isinstance(references, list) or not 1 <= len(references) <= 2
+                        or any(type(seq) is not int or not 1 <= seq <= index
+                               or logs[seq - 1].get("theater_in_place") is not True for seq in references)
+                        or references != sorted(set(references))
+                        or "theater_done" in row and (row["theater_done"] is not True
+                            or "at" not in row or row["at"] < remote.get("arrived_at", 0)
+                            or now is not None and row["at"] > now + 300)):
+                    raise ValueError("原地场景结果缺少已确认的动作依据")
     if "outing" in remote:
         if not outing_enabled(visit) or not valid_activity(remote["outing"], expires_at=remote.get("expires_at", visit["expires_at"]), now=now,
                 quiet_clock_supported=(visit.get("quiet_clock_supported") is True

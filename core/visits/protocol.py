@@ -172,12 +172,12 @@ def clean_scene(value: Any) -> dict[str, str]:
             "event": text(value.get("event"), 240)}
 
 
-def clean_outing_offer(value: Any, *, default_pause: int = 5) -> dict[str, Any]:
+def clean_outing_offer(value: Any, *, default_pause: int = 5, default_minutes: float = 45) -> dict[str, Any]:
     """A concrete proposal, with no assertion that the other character accepted it."""
     if not isinstance(value, dict):
         return {}
     place, activity = text(value.get("place"), 80), text(value.get("activity"), 120)
-    minutes = value.get("minutes", 45)
+    minutes = value.get("minutes", default_minutes)
     if (not place or not activity or type(minutes) not in {int, float}
             or not math.isfinite(minutes) or minutes <= 0):
         return {}
