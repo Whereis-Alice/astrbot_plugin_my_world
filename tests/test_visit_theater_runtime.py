@@ -55,6 +55,10 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.advance(2.1)
         await self.b.service.tick()
         self.assertEqual(theater_context(host, self.b.clock.now())["phase"], "closing")
+        conversation = {**host, "theater_direction": {"opening": "你小时候见到过什么样的兔子？"}}
+        self.assertEqual(theater_context(conversation, self.b.clock.now())["phase"], "playing")
+        agreed = {**conversation, "outing": {**host["outing"], "return_agreed": True}}
+        self.assertLessEqual(theater_context(agreed, self.b.clock.now())["remaining_seconds"], 360)
         self.a.llm.default_reply = '{"say":"它容易不高兴，因为你把它放倒了。","continue_activity":true,"pause_minutes":20}'
         self.advance(self.cfg.poll_seconds + 1)
         await self.a.service._advance(visit_id)
@@ -110,6 +114,56 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         for world in (self.a, self.b):
             record = world.service._state["visits"][pending["id"]]
             self.assertNotIn("theater_version", record)
+
+    async def test_two_independent_topics_make_a_scene_without_timed_actions(self):
+        directions = []
+
+        async def director(_scope, stage, snapshot):
+            if stage == "opening":
+                return {"direction": "如果她回头了却没有开口，算不算是在等人？"}
+            if stage == "turn":
+                directions.append(snapshot["_director_reason"])
+                return {"direction": "聊聊总把机会留到明天的人会错过什么。"}
+            return {}
+
+        self.a.port.direct_scene = self.b.port.direct_scene = director
+        self.a.llm.replies = ['{"accept":true,"say":"我把结局改了，来给你看看。"}']
+        self.b.llm.replies = ['{"accept":true,"say":"好，今天我也丢了一张电影票。"}']
+        pending = await self.a.service.invite(self.scope, self.peer_id, manual=True)
+        visit_id = pending["id"]
+        await self.b.service._advance(visit_id)
+        await self.a.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.b.service._advance(visit_id)
+        host, guest = [world.service._state["visits"][visit_id] for world in (self.b, self.a)]
+        lines = ["她还真回了头。是我后来把她那句删掉的。",
+                 "我丢的电影票后来在口袋里。散场了我才敢掏。",
+                 "所以你也希望谁先发现你在等？",
+                 "不，我那晚本来就想一个人看。",
+                 "那我给她留张空票。她自己决定去不去。"]
+        for index, line in enumerate(lines):
+            world = self.a if index % 2 == 0 else self.b
+            world.llm.default_reply = json.dumps({"say": line}, ensure_ascii=False)
+            self.advance(self.cfg.poll_seconds + 1)
+            await world.service._advance(visit_id)
+        self.advance(self.cfg.poll_seconds + 1)
+        await self.b.service._advance(visit_id)
+        self.assertEqual(directions, ["conversation"])
+        self.assertEqual(host["theater_direction"], guest["theater_direction"])
+        self.assertIn("pivot", guest["theater_direction"])
+        self.assertEqual(host["log"], guest["log"])
+        self.assertEqual([r["text"] for r in host["log"] if r["kind"] == "say"][1:], lines)
+        self.assertFalse(any(r["text"] in host["theater_direction"].values() for r in host["log"]))
+        self.assertNotIn("outing", host)
+        self.assertNotIn("shared_activity", host)
+        forged = self.b.service._wire(host)
+        forged["theater_direction"]["opening"] = "改写已经确定的题目"
+        with self.assertRaises(ValueError):
+            validate_snapshot(guest, forged, now=self.b.clock.now())
+        self.b.llm.default_reply = '{"say":"给她留单座，要靠过道的。","leave":true}'
+        await self.b.service._advance(visit_id)
+        self.assertEqual(host["status"], "completed")
+        self.assertEqual(host["log"][-1]["text"], "给她留单座，要靠过道的。")
 
     async def test_director_opens_public_scene_before_actor_and_settles_signed_actions(self):
         calls = []

@@ -37,7 +37,7 @@ from ..core.background_budget import capture_background_admission
 from ..core.planner import same_plan
 from .visit_cards import VisitCardActorMixin
 from .visit_director import director_choice, director_prompt
-from .visit_drama import drama_materials, drama_rules
+from .visit_drama import drama_materials, drama_rules, personal_story_materials, shared_recollection
 
 _CONVERSATION_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 _DECISION_FRAME = (
@@ -83,16 +83,17 @@ def _speaker(visit: dict, local: dict, actor_id: Any) -> str:
     return "unknown"
 
 
-def _turn_rows(visit: dict, local: dict) -> list[tuple[dict, bool]]:
+def _turn_rows(visit: dict, local: dict, *, staged: bool = False) -> list[tuple[dict, bool]]:
     """Keep the latest remark from each person visible through action bookkeeping."""
     rows = [row for row in visit.get("log", []) if isinstance(row, dict)]
-    recent = rows[-12:]
+    window = 20 if staged else 12
+    recent = rows[-window:]
     present = {_speaker(visit, local, row.get("actor_id")) for row in recent
                if row.get("kind") == "say" and _text(row.get("text"), 400)}
     missing = {"self", "friend"} - present
     earlier = []
     if missing:
-        for row in reversed(rows[:-12]):
+        for row in reversed(rows[:-window]):
             if row.get("kind") != "say" or not _text(row.get("text"), 400):
                 continue
             speaker = _speaker(visit, local, row.get("actor_id"))
@@ -382,7 +383,8 @@ class VisitActorPort(VisitCardActorMixin):
             return False, "正在处理一件紧急的事"
         return True, ""
 
-    async def _past_visits(self, scope: str, persona_key: str, remote: dict) -> list[str]:
+    async def _past_visits(self, scope: str, persona_key: str, remote: dict, *,
+                           shared_only: bool = False) -> list[str | list[str]]:
         partner = str(remote.get("id") or remote.get("actor_id") or "")
         if not partner:
             return []
@@ -398,6 +400,15 @@ class VisitActorPort(VisitCardActorMixin):
                 continue
             if (row.get("source") == "life_event" and meta.get("kind") == "world_visit" and meta.get("peer_id") == partner
                     and meta.get("persona_key") == persona_key):
+                if shared_only:
+                    proof, content = meta.get("visit_confirmation"), row.get("content")
+                    if (meta.get("confirmed") is True and isinstance(proof, dict) and isinstance(content, str)
+                            and proof.get("content") == hashlib.sha256(content.encode("utf-8")).hexdigest()
+                            and (facts := shared_recollection(content))):
+                        result.append(facts)
+                    if len(result) >= 2:
+                        break
+                    continue
                 result.append(_recall_excerpt(row, meta))
                 if len(result) >= 3:
                     break
@@ -490,6 +501,10 @@ class VisitActorPort(VisitCardActorMixin):
             reviewed_at = (visit.get("ended_at") or engine._now()) if phase in {"finish", "departure"} else engine._now()
             shared = activity_context(visit, reviewed_at)
             experiences = await local_chat_experiences(engine, visit, limit=2 if staged else 8)
+            if staged:
+                # Existing receipts still wake this life, without a transcript
+                # being available as a new topic in the encounter.
+                experiences = {"recent_local_contact": True} if experiences["notes"] else {}
             current_place = local["place"]
             traveling = False
             if visiting:
@@ -528,7 +543,7 @@ class VisitActorPort(VisitCardActorMixin):
 
             # No chat window, private promises, raw thoughts or host tool catalog.
             if phase == "turn":
-                log_rows = _turn_rows(visit, local)
+                log_rows = _turn_rows(visit, local, staged=staged)
             else:
                 rows = visit_review_rows(visit, limit=24) if phase == "finish" else visit.get("log", [])[-12:]
                 log_rows = [(row, False) for row in rows if isinstance(row, dict)]
@@ -605,6 +620,10 @@ class VisitActorPort(VisitCardActorMixin):
                 materials["failed_unexecuted_choice"] = failed
             if staged:
                 rhythm = theater_context(visit, reviewed_at)
+                if phase in {"propose", "receive", "turn"}:
+                    materials["own_life"] = personal_story_materials(state, now=reviewed_at, persona_key=local["persona_key"])
+                    materials["shared_recollection"] = await self._past_visits(
+                        scope, local["persona_key"], remote, shared_only=True)
                 if phase in {"turn", "departure"}:
                     signed_log = visit.get("log", [])
                     invitation = next((row for row in signed_log if row.get("kind") == "invitation"), {})
@@ -618,6 +637,10 @@ class VisitActorPort(VisitCardActorMixin):
                     }.items() if value}
                     materials["scene_opening"] = events[-1] if events else ""
                     materials["last_result"] = last_result
+                    direction = visit.get("theater_direction")
+                    if isinstance(direction, dict):
+                        materials["story_direction"] = {key: _text(direction[key], 180) for key in ("opening", "pivot")
+                                                        if isinstance(direction.get(key), str) and direction[key].strip()}
                 materials = drama_materials(materials, rhythm)
                 rules = drama_rules(phase, rhythm)
             else:
@@ -1060,12 +1083,13 @@ class VisitActorPort(VisitCardActorMixin):
             return ('本阶段只推进场景，不替双方说话。event_offer用scene:{place,activity,event}，'
                     'event_resolve用outcome；可选自己的thought，其余字段省略。结构示例：' + shape + '。')
         if capabilities and capabilities.get("shared_protocol"):
+            staged = theater_enabled(visit)
             common = ('本阶段只决定本人的下一步，say/thought/reflection可省略；'
                       '只用decision_capabilities中当前可用的条件，想告别时仍可leave:true。'
                       '文字字段使用字符串；布尔选择使用true/false，时间使用数字。')
-            if theater_enabled(visit):
-                common += ('改约时把路途和活动时间都算进scene_available_seconds，并给对方留出答复时间。'
-                           '时间紧就把眼前的一步做完。')
+            if staged:
+                common += ('只说话时，单独写say就是完整选择，活动和动作字段均可省略。'
+                           '如果改约，路途和活动时间必须算进scene_available_seconds。')
             if capabilities.get("pending_offer"):
                 return (common + '朋友提出了尚未共同确认的outing_offer，本轮先独立给outing_accept:true或false。'
                         '同意后可附本人准备做的action_step，其动作会按新活动抵达时间开始；'
@@ -1084,14 +1108,16 @@ class VisitActorPort(VisitCardActorMixin):
                             '若提出outing，可同时附自己的action_step，等待朋友独立接受后开始。'
                             'action_step:{description,seconds,waiting,requires_peer}，描述用字符串、秒数用数字、后两项用布尔值；'
                             '这是新活动的本人准备，不以peer_action_id引用旧协作。'
-                            '结构示例：{"outing":{"place":"你自己选的具体地点","activity":"你自己想做的事情","minutes":10}}。')
+                            + ('只聊天的输出形状：{"say":"你的原话"}。' if staged else
+                               '结构示例：{"outing":{"place":"你自己选的具体地点","activity":"你自己想做的事情","minutes":10}}。'))
                 return (common + '双方已经见面，但没有outing，也没有待确认的outing_offer。'
                         '可以用say自由建议想一起做的任何事情、接朋友的话或稍候，由东道主提出具体outing再各自决定。'
                         + (in_place or '必要时用action简短表达本人打算。') +
                         '现在不提交action_step、action_control、scene_update或outing_accept，'
                         '但不能说成共同活动已执行或已有结果。'
                         '结构示例：{"say":"你想对朋友说的原话"}；想稍候可用{"continue_activity":true,"pause_minutes":0.5}。')
-            rules = common + '已有双方确认的outing，可以继续交流和自主行动；continue_activity:true保留这段活动。'
+            rules = common + ('双方确认的outing是现场背景。可以继续它，也可以一边做一边聊别的。'
+                              if staged else '已有双方确认的outing，可以继续交流和自主行动；continue_activity:true保留这段活动。')
             if capabilities.get("traveling"):
                 rules += '当前仍在路上，目的地动作会排到抵达后开始；台词不要说成已经到了或完成了目的地动作。'
             if capabilities.get("foreground_busy") or capabilities.get("waiting_busy"):
@@ -1110,7 +1136,6 @@ class VisitActorPort(VisitCardActorMixin):
             rules += ('有空闲动作类型和位置时可用action_step:{description,seconds,waiting,requires_peer,peer_action_id?}；'
                       '加入合作、取消或拒绝须引用当前提供的准确ID。'
                       '想调整活动可由东道主提出新outing，访客仍独立接受；不强迫双方改地点、继续或告别。'
-                      '结构示例：{"continue_activity":true,"pause_minutes":0.5}；'
                       '自己可执行的新动作形状为{"action_step":{"description":"你自己选的一步","seconds":2.5,"waiting":false,"requires_peer":false}}。')
             return rules
         return ('本阶段自主决定自己的言行，say可省略；有具体动作可给action_step:{description,seconds,waiting,requires_peer,peer_action_id?}。'

@@ -214,15 +214,14 @@ def test_finished_edition_preserves_invitation_choice_reply_and_actual_result():
                                                    "route": [{"place": "香草阳台", "activity": lines[7][2]}]},
                    theater_edition={"title": "甜的留到最后", "rows": [3, 4, 9, 10]})
     excerpt = visit_theater_excerpt(source)
-    assert [row["text"] for row in excerpt] == [row["text"] for row in rows]
+    assert [row["text"] for row in excerpt] == [row["text"] for row in rows if row["seq"] not in {6, 8}]
     assert excerpt[0]["name"] == "爱丽丝"
-    assert excerpt[5]["type"] == "intent"
     assert excerpt[-2]["type"] == "result"
     html = render_visit_card_html(build_visit_card_pages(source, compact=True)[0])
     assert html.index(lines[0][2]) < html.index(lines[6][2]) < html.index(lines[-1][2])
 
 
-def test_scene_with_an_unresolved_action_keeps_the_plan_attributed_and_marks_the_open_end():
+def test_scene_with_unresolved_action_keeps_the_last_authored_line():
     rows = [
         {"seq": 1, "actor_id": "away:alice", "kind": "invitation", "text": "想来借个插座。"},
         {"seq": 2, "actor_id": "home:isla", "kind": "say", "text": "过来吧。"},
@@ -232,14 +231,38 @@ def test_scene_with_an_unresolved_action_keeps_the_plan_attributed_and_marks_the
     ]
     source = visit(rows, theater_version=1, theater_edition={"title": "一圈电线", "rows": [2, 3, 5]})
     excerpt = visit_theater_excerpt(source)
-    assert [row["text"] for row in excerpt[:-1]] == [row["text"] for row in rows]
-    assert excerpt[3]["name"] == "艾拉"
-    assert excerpt[3]["type"] == "intent"
-    assert excerpt[-1]["kind"] == "scene_note"
-    assert excerpt[-1]["type"] == "chronicle"
-    assert excerpt[-1]["side"] == "shared"
+    assert [row["text"] for row in excerpt] == [row["text"] for row in rows if row["kind"] != "action_plan"]
+    assert excerpt[-1]["type"] == "speech"
+    assert excerpt[-1]["name"] == "爱丽丝"
     html = render_visit_card_html(build_visit_card_pages(source, compact=True)[0])
-    assert html.index(rows[-1]["text"]) < html.index(excerpt[-1]["text"])
+    assert rows[-1]["text"] in html
+    assert rows[3]["text"] not in html
+    assert rows[3]["text"] in render_visit_card_html(build_visit_card_pages(source)[0])
+
+
+def test_short_play_prefers_a_conversational_exchange_to_repeated_physical_plans():
+    host, guest = "home:isla", "away:alice"
+    lines = [
+        (guest, "invitation", "我想来给你讲那个没舍得看完的电影。"),
+        (host, "say", "来吧，我也有件事想说。"),
+        (host, "event", "窗外起了雨，送报的自行车停在路口。"),
+        (host, "action_plan", "往茶杯里倒水"),
+        (guest, "say", "我记得他每天写一封信，可最后一封没寄出去。"),
+        (host, "action_plan", "把茶杯挪到桌子左边"),
+        (host, "say", "我也写过一封。不是怕收到回信，我怕她不回，我就继续等。"),
+        (guest, "action_plan", "把杯柄转到另一边"),
+        (guest, "say", "那就别寄给她。下次带来，我读给你听。"),
+        (host, "action_plan", "把茶杯重新摆齐"),
+        (host, "milestone", "杯子里的水还热着。"),
+        (guest, "say", "我先回了。电影我会看完，信你自己决定。"),
+    ]
+    rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": words}
+            for i, (actor, kind, words) in enumerate(lines, start=1)]
+    source = visit(rows, theater_version=1, theater_edition={"title": "没寄出的信", "rows": [4, 5, 6, 8, 10, 11]})
+    excerpt = visit_theater_excerpt(source)
+    assert [row["text"] for row in excerpt if row["type"] == "speech"] == [lines[i - 1][2] for i in (1, 2, 5, 7, 9, 12)]
+    assert sum(row["type"] == "intent" for row in excerpt) <= 1
+    assert excerpt[-1]["text"] == lines[-1][2]
 
 
 def test_long_play_keeps_both_verified_farewells_even_when_the_editor_did_not_see_them():

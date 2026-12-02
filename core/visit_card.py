@@ -367,8 +367,6 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
             base.update(title=title, activity=place)
         elif len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        unresolved = staged and any(row.get("kind") == "action_plan" for row in rows) and not any(
-            row["category"] == "result" for row in rows)
         farewells = visit.get("farewell_rows")
         farewell_rows = ({seq for seq in farewells if type(seq) is int} if isinstance(farewells, list)
                          else confirmed_farewell_rows(visit))
@@ -376,10 +374,6 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
                                edition_rows=edition_rows, farewells=farewell_rows)
         if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
             base["end_reason"] = ""
-        if unresolved and rows:
-            rows.append({"category": "chronicle", "kind": "scene_note", "kind_class": "record",
-                         "side": "shared", "seq": None, "day": "", "movement": 3,
-                         "parts": [{"type": "chronicle", "label": "", "text": "相处结束时，手边的动作只留下了打算。"}]})
     if not rows:
         rows = [{"category": "chronicle", "kind": "empty", "kind_class": "empty", "side": "shared", "tag": "相见记录",
                  "seq": None, "time": "", "day": "", "continued": False,

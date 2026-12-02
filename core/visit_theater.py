@@ -9,7 +9,6 @@ _DIALOGUE = {"say", "", None}
 _SETUP = {"arrival", "activity", "scene"}
 _UNSETTLED = re.compile(r"尚未|仍未|还没|未完成|未开始|没(?:有)?结清|待确认|仍在原位|保持原样|没有被碰动")
 _QUOTE = re.compile(r'“[^”]{3,}”|「[^」]{3,}」|"[^"\n]{3,}"')
-_HANDOFF = re.compile(r"你来|你先|换你|你按|你接|交给你|你试|你选|你决定|递给你|拿着")
 _DECISION = re.compile(r"改成|改作|我不(?:猜|玩|看|等|试|抢|拆|翻)了|到这[里儿]就|就这么定")
 _CONTACT = {"invitation", "contact_reply"}
 _ACTIONS = {"action", "action_plan", "action_control"}
@@ -32,69 +31,91 @@ def _phrases(value: str) -> set[str]:
 
 def _play_moments(moments: list[dict], edition_rows: list[int] | None,
                   farewells: set[int]) -> list[dict]:
-    """Select whole beats and keep their original order and attribution."""
+    """Keep conversations intact, with a few original records to set the stage."""
     spoken = [i for i, row in enumerate(moments) if row["category"] == "speech"]
-    scenes = [i for i, row in enumerate(moments) if row["kind"] in _SETUP or row["kind"] == "event"]
+    events = [i for i, row in enumerate(moments) if row["kind"] == "event"]
+    scenes = [i for i, row in enumerate(moments) if row["kind"] in _SETUP]
     results = [i for i, row in enumerate(moments) if row["kind"] in _RESULTS]
-    opening = scenes[0] if scenes else None
-    result = results[-1] if results else None
+    preferred = set(edition_rows or ())
+    opening = next(iter(events or scenes), None)
+    result = next((i for i in reversed(results) if moments[i].get("seq") in preferred),
+                  results[-1] if results else None)
     chosen: set[int] = set()
     seen: set[tuple[str, str]] = set()
     remaining = _PLAY_CHARS
 
-    def keep(*indices: int | None) -> None:
+    def keep(*indices: int | None, together: bool = False) -> None:
         nonlocal remaining
+        added = {}
         for i in indices:
             if i is None or i in chosen or len(chosen) >= _PLAY_ROWS:
                 continue
             row = moments[i]
             line = _line(row)
-            key = (row["side"] if row["category"] in {"speech", "intent"} else "shared",
+            key = (row["side"] if row["category"] in {"speech", "intent"} else row["category"],
                    _key(line) or line)
-            if len(line) > remaining or key in seen:
+            if key in seen or key in added:
                 continue
-            chosen.add(i)
-            seen.add(key)
-            remaining -= len(line)
+            added[key] = i
+        size = sum(len(_line(moments[i])) for i in added.values())
+        if together and (len(chosen) + len(added) > _PLAY_ROWS or size > remaining):
+            return
+        for key, i in added.items():
+            length = len(_line(moments[i]))
+            if len(chosen) < _PLAY_ROWS and length <= remaining:
+                chosen.add(i)
+                seen.add(key)
+                remaining -= length
 
-    # Budget space for the reason to meet, a concrete result, and the real end
-    # before considering the editor's picks or routine dialogue.
-    invitation = next((i for i in spoken if moments[i]["kind"] == "invitation"), None)
-    keep(invitation if invitation is not None else spoken[0] if spoken else opening, result)
-    keep(*(i for i in spoken if moments[i].get("seq") in farewells))
     if spoken:
-        keep(spoken[-1])
-    keep(opening)
-    if result is not None:
-        evidence = {seq for seq in moments[result].get("action_seqs", ()) if type(seq) is int}
-        keep(*(i for i, row in enumerate(moments) if row.get("seq") in evidence and row["kind"] in _ACTIONS))
-    if spoken:
-        counterpart = next((i for i in spoken if i > spoken[0] and moments[i]["side"] != moments[spoken[0]]["side"]), None)
-        keep(spoken[0], counterpart)
+        first, last = spoken[0], spoken[-1]
+        invite = next((i for i in spoken if moments[i]["kind"] == "invitation"), first)
+        counterpart = next((i for i in spoken if i > invite and moments[i]["side"] != moments[invite]["side"]), None)
+        keep(invite, counterpart)
+        keep(*(i for i in spoken if moments[i].get("seq") in farewells))
+        keep(last)
+        if not farewells:
+            keep(next((i for i in reversed(spoken[:-1]) if moments[i]["side"] != moments[last]["side"]), None))
         if opening is not None:
-            keep(next((i for i in spoken if i > opening), None))
-        # Keep the exchange around the last result, including the words that
-        # make it consequential and a later reaction by either participant.
+            keep(next((i for i in spoken if i > opening), None), opening)
         if result is not None:
-            keep(*[i for i in spoken if i < result][-2:], *[i for i in spoken if i > result][:2])
-        else:
-            keep(*spoken[-3:-1])
-        for setup, reply in reversed(list(zip(spoken, spoken[1:]))):
+            premise = next((i for i in reversed(spoken) if i < result), None)
+            reaction = next((i for i in spoken if i > result), None)
+            keep(premise, reaction, result)
+
+        exchanges = tuple(zip(spoken, spoken[1:]))
+        for setup, reply in reversed(exchanges):
             if (moments[setup]["side"] != moments[reply]["side"] and _DECISION.search(_line(moments[setup]))
                     and _phrases(_line(moments[setup])) & _phrases(_line(moments[reply]))):
-                keep(setup, reply)
+                keep(setup, reply, together=True)
                 break
-    preferred = set(edition_rows or ())
-    keep(*(i for i, row in enumerate(moments) if row.get("seq") in preferred))
-    keep(*[i for i in spoken if _HANDOFF.search(_line(moments[i]))])
-    if result is not None:
-        keep(*(i for i in range(max(0, result - 4), result) if moments[i]["kind"] in _ACTIONS))
-    keep(*scenes, *results, *spoken)
-    keep(*(i for i, row in enumerate(moments) if row["kind"] in _ACTIONS))
+        # If the edit picks one line, preserve the other voice in its nearest
+        # exchange before filling space with other lines or stage directions.
+        for setup, reply in exchanges:
+            if (moments[setup]["side"] != moments[reply]["side"]
+                    and any(moments[i].get("seq") in preferred for i in (setup, reply))):
+                keep(setup, reply, together=True)
+        keep(*(i for i in spoken if moments[i].get("seq") in preferred))
+        keep(*spoken)
+    else:
+        keep(opening, result)
+
+    additional = [i for i in events + results if i not in {opening, result} and moments[i].get("seq") in preferred]
+    keep(*sorted(additional)[:2])
+    supporting_actions = {seq for i in chosen if moments[i]["kind"] in _RESULTS
+                          for seq in moments[i].get("action_seqs", ()) if type(seq) is int}
+    keep(*[i for i, row in enumerate(moments) if row["kind"] in _ACTIONS and row.get("seq") in supporting_actions][:2])
+    if not supporting_actions:
+        # One independent choice can explain what followed, but a sequence
+        # of unexecuted plans belongs in the complete visit record.
+        keep(next((i for i, row in enumerate(moments) if row["kind"] in _ACTIONS
+                   and (row.get("seq") in preferred or not spoken)), None))
     ordered = sorted(chosen)
-    closing = result if result != opening else None
+    last_exchange = next((i for i in reversed(spoken) if i in chosen
+                          and (i != spoken[-1] or len(spoken) == 1)), None)
+    closing = next((i for i in ordered if moments[i].get("seq") in farewells), last_exchange)
     scene_start = opening if ordered and opening != ordered[0] else None
-    return [{**moments[i], "movement": 3 if closing is not None and i >= closing
+    return [{**moments[i], "movement": 3 if closing is not None and closing != ordered[0] and i >= closing
              else 2 if scene_start is not None and i >= scene_start
              else 1} for i in ordered]
 

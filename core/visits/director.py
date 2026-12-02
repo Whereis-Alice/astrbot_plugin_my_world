@@ -16,6 +16,7 @@ MAX_DIRECTOR_TURN_CALLS = 2
 # The director can resolve a small move early. Give the actors time to play
 # through the premise before the director can start the final return clock.
 DIRECTOR_CLOSING_TURNS = 6
+MAX_DIRECTION_CHARS = 160
 _SCENE_FACTS = {"activity", "event", "milestone", "result", "outcome"}
 _ACTOR_BEATS = {"say", "action", "action_plan", "action_control"}
 
@@ -31,6 +32,10 @@ def director_enabled(visit: dict) -> bool:
 
 def director_open_pending(visit: dict) -> bool:
     return director_enabled(visit) and visit.get("director_opened") is not True
+
+
+def clean_story_direction(value: object) -> str:
+    return text(value, MAX_DIRECTION_CHARS) if isinstance(value, str) else ""
 
 
 def _in_place_actions(visit):
@@ -59,6 +64,20 @@ class VisitDirector:
                 break
         return titles
 
+    def _director_shared_history(self, visit):
+        pair = {visit["host_id"], visit["guest_id"]}
+        previous = (row for row in self._state["visits"].values()
+                    if row["id"] != visit["id"] and row["scope"] == visit["scope"]
+                    and row.get("status") == "completed" and row.get("arrived_at")
+                    and {row.get("host_id"), row.get("guest_id")} == pair
+                    and row.get("local", {}).get("persona_key") == visit["local"].get("persona_key"))
+        history = []
+        for old in sorted(previous, key=lambda row: row.get("ended_at", 0), reverse=True)[:2]:
+            lines = [row for row in old["log"] if row["kind"] == "say" and row["actor_id"] in pair]
+            history.append([{"side": "host" if row["actor_id"] == visit["host_id"] else "guest",
+                             "text": text(row["text"], 120)} for row in lines[-3:]])
+        return history
+
     def _director_turn_reason(self, visit, now):
         if visit["next_actor"] != visit["host_id"]:
             return ""
@@ -67,9 +86,16 @@ class VisitDirector:
         if attempts >= MAX_DIRECTOR_TURN_CALLS:
             return ""
         stage = theater_context(visit, now)
+        direction = visit.get("theater_direction") or {}
+        turns = stage.get("turns", 0)
+        if (direction.get("opening") and not direction.get("pivot") and turns >= 4
+                and stage.get("phase") != "closing"):
+            speakers = [row["actor_id"] for row in visit["log"]
+                        if row["kind"] == "say" and row["seq"] > visit.get("director_last_seq", 0)]
+            if len(speakers) >= 3 and {visit["host_id"], visit["guest_id"]} <= set(speakers[-4:]):
+                return "conversation"
         if stage.get("activity_complete"):
             return ""
-        turns = stage.get("turns", 0)
         if attempts and turns < visit.get("director_last_turn", turns) + 2:
             return ""  # Give each performer a chance to use the last direction first.
         if _in_place_actions(visit):
@@ -88,7 +114,7 @@ class VisitDirector:
             return "stalled"
         # Keep the later intervention for a scene that's gone several beats
         # without a new public fact. Actors can settle ordinary follow-ups.
-        if not attempts and activity_context(visit, now).get("ready_action_ids"):
+        if not direction and not attempts and activity_context(visit, now).get("ready_action_ids"):
             return "ready_actions"
         return ""
 
@@ -126,8 +152,11 @@ class VisitDirector:
             in_place = {row["id"]: row["seq"] for row in actions}
             snapshot["_director_ready"] = [row for row in context.get("actions", []) if row["id"] in ready] or actions
             snapshot["_director_recent"] = self._director_recent(snapshot)
+            if opening:
+                snapshot["_director_shared_history"] = self._director_shared_history(snapshot)
             snapshot["_director_reason"] = reason
-            snapshot["_director_may_finish"] = sum(snapshot["turns"].values()) >= DIRECTOR_CLOSING_TURNS
+            snapshot["_director_may_finish"] = (not snapshot.get("theater_direction")
+                                                 and sum(snapshot["turns"].values()) >= DIRECTOR_CLOSING_TURNS)
             snapshot["_director_in_place"] = bool(in_place)
             if opening:
                 visit["director_opening_started"] = True
@@ -179,6 +208,16 @@ class VisitDirector:
         now = self._now()
         event = result.get("event") if isinstance(result, dict) else None
         event = text(event, 240) if isinstance(event, str) else ""
+        direction = clean_story_direction(result.get("direction")) if isinstance(result, dict) else ""
+        directed = False
+        if direction:
+            brief = visit.setdefault("theater_direction", {})
+            if stage == "opening":
+                brief["opening"] = direction
+                directed = True
+            elif brief.get("opening") and not brief.get("pivot") and _scene_text(direction) != _scene_text(brief["opening"]):
+                brief["pivot"] = direction
+                directed = True
         settled = False
         if stage == "turn" and isinstance(result, dict):
             update = clean_scene_update({key: result[key] for key in ("summary", "action_ids", "done") if key in result})
@@ -204,12 +243,15 @@ class VisitDirector:
             visit.setdefault("scene", {})["event"] = event
             visit["event_stage"] = "offered"
             self._append(visit, visit["host_id"], "event", event)
-        if stage == "opening" or new_event or (settled and (not in_place or update.get("done"))):
+        if stage == "opening" and directed:
+            visit["director_last_seq"] = len(visit["log"])
+        if stage == "opening" or ((new_event or settled) and not visit.get("theater_direction")
+                                  and (not settled or not in_place or update.get("done"))):
             # The guest gets a chance to react to a change before closure.
             # For an in-place response to her own move, the host already
             # has the next turn, and should be able to answer it first.
             visit["next_actor"] = visit["guest_id"]
-        if stage == "opening" or new_event or settled:
+        if stage == "opening" or new_event or settled or directed:
             visit["next_at"] = now
         await self._save()
-        return stage == "opening" or new_event or settled
+        return stage == "opening" or new_event or settled or directed

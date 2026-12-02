@@ -325,7 +325,7 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
                   "manual": bool(visit.get("manual")), "manual_continuation": bool(visit.get("manual_continuation")),
                   "outing_request": copy.deepcopy(visit.get("outing_request"))}
         # Omit absent additions so older durable decision cursors still match.
-        for name in ("outing_requests", "outing_requests_handled", "outing_request_turn"):
+        for name in ("outing_requests", "outing_requests_handled", "outing_request_turn", "theater_direction"):
             if visit.get(name):
                 cursor[name] = copy.deepcopy(visit[name])
         if phase == "propose":
@@ -1122,7 +1122,7 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         for key in ("status", "arrived_at", "scene", "log", "next_actor", "next_at", "turns", "event_stage", "ended_at", "end_reason",
                     "outing", "outing_offer", "outing_version", "action_plans", "budget_holds",
                     "outing_requests", "outing_requests_handled", "outing_request_turn", "shared_activity", "departure_farewells",
-                    "director_opened"):
+                    "director_opened", "theater_direction"):
             if key in remote:
                 visit[key] = copy.deepcopy(remote[key])
         if "expires_at" in remote:

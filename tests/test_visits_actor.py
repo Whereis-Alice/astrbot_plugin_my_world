@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from core.model_calls import model_context
 from core.ports import LLMReply
@@ -65,17 +65,63 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["actor_id"], third["actor_id"])
         self.assertNotEqual(first["persona_key"], third["persona_key"])
 
-    async def test_theater_uses_fresh_context_and_the_participants_confirmed_lines(self):
-        self.port._past_visits = AsyncMock(return_value=["再次检查同一道压痕"])
+    async def test_theater_uses_fresh_context_and_only_the_shared_part_of_previous_visits(self):
+        self.port._past_visits = AsyncMock(return_value=[["[我说] 昨天画错一笔倒更像她。"]])
         staged = {**self.visit, "theater_version": 1, "outing_version": 1}
         await self.port.decide(fixture.SESSION, "turn", staged)
-        self.port._past_visits.assert_not_awaited()
+        self.port._past_visits.assert_awaited_once_with(
+            fixture.SESSION, self.local["persona_key"], self.visit["remote"], shared_only=True)
         call = self.llm.calls[-1]
         materials = json.loads(call["prompt"])
         self.assertNotIn("previous_visits", materials)
         self.assertNotIn("reason", materials)
+        self.assertEqual(materials["shared_recollection"], [["[我说] 昨天画错一笔倒更像她。"]])
         self.assertEqual(materials["confirmed_log"][0]["text"], "棋盘已经摆好了")
         self.assertEqual(materials["scene_rhythm"]["phase"], "opening")
+
+    async def test_each_actor_can_bring_own_life_into_dialogue_without_writing_an_action(self):
+        key = self.local["persona_key"]
+        now = self.clock.now()
+        own, friend = "local:" + self.local["actor_id"], self.visit["remote"]["id"]
+        async with self.engine.session_state(fixture.SESSION) as state:
+            event = {"persona_key": key, "title": "石缝里的玻璃鸟", "mode": "real", "updated_at": now - 60,
+                     "root": {"source": "llm", "kind": "solo", "hook": "捡到一只只有一边翅膀的玻璃鸟。"},
+                     "steps": [{"result": "举到窗前才发现翅膀的影子是一片树叶。"}]}
+            project = {"text": "试改海边的故事", "persona_key": key, "kind": "project", "status": "working",
+                       "stage_notes": [{"scope": "simulation", "at": now - 40, "content": "写了两个结尾，喜欢那个最后没告别的。",
+                                       "next_focus": "试试换成猫讲述。"}]}
+            state.event_threads = [event, {**event, "persona_key": "different", "title": "别人的经历"},
+                                   {**event, "title": "私人投递的背景", "root": {**event["root"], "source": "user"}}]
+            state.life_matters = [project, {**project, "text": "私下对真人的承诺", "who": "private_user",
+                                            "stage_notes": [{"scope": "simulation", "at": now - 30, "content": "约好的私事"}]}]
+        past = {**self.visit, "id": "earlier-visit", "status": "completed", "guest_id": own, "host_id": friend,
+                "private": {"reflection": "唯我知道的感受"},
+                "log": [{"seq": 1, "kind": "say", "actor_id": own, "text": "下次给你看没写完的结尾。"}]}
+        await self.port.remember(fixture.SESSION, past)
+        self.llm.default_reply = '{"say":"你也有过给故事留一个没说出来的结尾吗？"}'
+        staged = {**self.visit, "theater_version": 1, "outing_version": 1, "manual": True,
+                  "guest_id": own, "host_id": friend,
+                  "theater_direction": {"opening": "假如结尾只有一个角色记得，会怎样？", "private": "导演隐藏的字"},
+                  "log": [{"seq": 1, "kind": "say", "actor_id": friend, "text": "我觉得那一段不该让她转身。"}]}
+        staged["log"] += [{"seq": i + 2, "kind": "action_plan", "actor_id": friend, "text": f"走动{i}"} for i in range(14)]
+        with patch.object(sys.modules[VisitActorPort.__module__], "local_chat_experiences", new=AsyncMock(
+                return_value={"notes": [{"kind": "read", "text": "群友私下说的原话"}]})):
+            result = await self.port.decide(fixture.SESSION, "turn", staged)
+        self.assertTrue(result["say"])
+        self.assertFalse(result["action"] or result["action_step"] or result["outing"])
+        args = self.llm.calls[-1]
+        materials = json.loads(args["prompt"])
+        self.assertIn("话题", args["system_prompt"])
+        self.assertIn("单独写say就是完整选择", args["system_prompt"])
+        self.assertEqual(materials["own_life"]["experiences"][0]["title"], event["title"])
+        self.assertEqual(materials["own_life"]["projects"][0]["then_next_idea"], "试试换成猫讲述。")
+        self.assertEqual(materials["local_chat_experiences"], {"recent_local_contact": True})
+        self.assertEqual(materials["story_direction"], {"opening": "假如结尾只有一个角色记得，会怎样？"})
+        self.assertIn("下次给你看没写完的结尾。", materials["shared_recollection"][0][0])
+        self.assertIn("我觉得那一段不该让她转身。", [row["text"] for row in materials["confirmed_log"]])
+        for text in ("别人的经历", "私人投递的背景", "私下对真人的承诺", "约好的私事", "唯我知道的感受", "导演隐藏的字",
+                     "群友私下说的原话"):
+            self.assertNotIn(text, args["prompt"])
 
     async def test_director_uses_creator_and_does_not_get_either_personas_private_material(self):
         creator = types.SimpleNamespace(generate=AsyncMock(return_value=LLMReply(
@@ -111,8 +157,9 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(materials["opening"], {"invitation": script[0][2], "speaker": "self",
                                                 "first_event": script[1][2]})
         self.assertEqual(materials["last_result"], script[2][2])
-        self.assertEqual(materials["scene_opening"], script[3][2])
-        self.assertNotIn(script[0][2], [row["text"] for row in materials["confirmed_log"]])
+        confirmed = [row["text"] for row in materials["confirmed_log"]]
+        self.assertIn(script[3][2], confirmed)
+        self.assertNotIn(script[0][2], confirmed)
 
     async def test_theater_phone_offer_uses_a_short_default_and_shows_real_time_headroom(self):
         self.llm.default_reply = ('{"accept":true,"say":"来试试最后一枚游戏币。",'
