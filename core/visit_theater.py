@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+OPENING_TIMEOUT_REASON = "到点时还没接上话，只保留这段开场"
+
 _RESULTS = {"result", "outcome", "milestone"}
 _DIALOGUE = {"say", "", None}
 _SETUP = {"arrival", "activity", "scene"}
@@ -27,6 +29,23 @@ def _key(value: str) -> str:
 def _phrases(value: str) -> set[str]:
     value = _key(value)
     return {value[index:index + 3] for index in range(len(value) - 2)}
+
+
+def _referenced_event(moments: list[dict], events: list[int]) -> tuple[int, ...]:
+    """Keep a later change when nearby dialogue explicitly refers to it."""
+    best = (0, 0)
+    pair = ()
+    for event in events:
+        detail = _phrases(_line(moments[event]))
+        for i in range(max(0, event - 3), min(len(moments), event + 4)):
+            row = moments[i]
+            if row["category"] != "speech" or row["kind"] in _CONTACT:
+                continue
+            overlap = len(detail & _phrases(_line(row)))
+            score = (overlap, -abs(event - i))
+            if overlap >= 2 and score > best:
+                best, pair = score, (event, i)
+    return pair
 
 
 def _play_moments(moments: list[dict], edition_rows: list[int] | None,
@@ -96,9 +115,20 @@ def _play_moments(moments: list[dict], edition_rows: list[int] | None,
                     and any(moments[i].get("seq") in preferred for i in (setup, reply))):
                 keep(setup, reply, together=True)
         keep(*(i for i in spoken if moments[i].get("seq") in preferred))
-        keep(*spoken)
     else:
         keep(opening, result)
+
+    by_seq = {row["seq"]: i for i, row in enumerate(moments) if type(row.get("seq")) is int}
+    legacy_events = []
+    for i in events:
+        cause = by_seq.get(moments[i].get("basis_seq"))
+        if cause is not None and cause < i:
+            keep(cause, i, together=True)
+        elif i != opening:
+            legacy_events.append(i)
+    if spoken and not preferred:
+        keep(*_referenced_event(moments, legacy_events), together=True)
+    keep(*spoken)
 
     additional = [i for i in events + results if i not in {opening, result} and moments[i].get("seq") in preferred]
     keep(*sorted(additional)[:2])

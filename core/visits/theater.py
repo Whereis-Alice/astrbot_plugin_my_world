@@ -33,8 +33,12 @@ def theater_material_progress(row: dict) -> bool:
     return row.get("kind") in MATERIAL_PROGRESS_KINDS
 
 
+def _can_chat_after_activity(visit: dict) -> bool:
+    return visit.get("director_opened") is True or bool(visit.get("theater_direction"))
+
+
 def _closing_deadline(visit: dict, deadline: float) -> float:
-    if visit.get("theater_direction"):
+    if _can_chat_after_activity(visit):
         return min(deadline, visit.get("expires_at", deadline))
     scene_end = _in_place_ending(visit)
     if scene_end is not None:
@@ -99,7 +103,7 @@ def theater_context(visit: dict, now: float) -> dict:
     turns = theater_turns(visit)
     finished_activity = ((visit.get("shared_activity") or {}).get("done") is True
                          or _in_place_ending(visit) is not None)
-    closing = (finished_activity and not visit.get("theater_direction")
+    closing = (finished_activity and not _can_chat_after_activity(visit)
                or turns >= CLOSING_TURNS or remaining <= CLOSING_SECONDS)
     playing = bool(outing or visit.get("director_opened") and turns)
     return {"phase": "closing" if closing else "playing" if playing else "opening",

@@ -57,6 +57,8 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(theater_context(host, self.b.clock.now())["phase"], "closing")
         conversation = {**host, "theater_direction": {"opening": "你小时候见到过什么样的兔子？"}}
         self.assertEqual(theater_context(conversation, self.b.clock.now())["phase"], "playing")
+        undirected_conversation = {**host, "director_version": 1, "director_opened": True}
+        self.assertEqual(theater_context(undirected_conversation, self.b.clock.now())["phase"], "playing")
         agreed = {**conversation, "outing": {**host["outing"], "return_agreed": True}}
         self.assertLessEqual(theater_context(agreed, self.b.clock.now())["remaining_seconds"], 360)
         self.a.llm.default_reply = '{"say":"它容易不高兴，因为你把它放倒了。","continue_activity":true,"pause_minutes":20}'
@@ -117,13 +119,16 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_independent_topics_make_a_scene_without_timed_actions(self):
         directions = []
+        observed = "票根折进去的一角写着明晚放映。"
 
         async def director(_scope, stage, snapshot):
-            if stage == "opening":
-                return {"direction": "如果她回头了却没有开口，算不算是在等人？"}
+            self.assertNotEqual(stage, "opening")
             if stage == "turn":
                 directions.append(snapshot["_director_reason"])
-                return {"direction": "聊聊总把机会留到明天的人会错过什么。"}
+                ticket = next(row for row in reversed(snapshot["log"]) if "票根" in row["text"])
+                return {"event": observed, "basis_seq": ticket["seq"],
+                        "direction": "聊聊总把机会留到明天的人会错过什么。",
+                        "say": "这不是角色说的话。"}
             return {}
 
         self.a.port.direct_scene = self.b.port.direct_scene = director
@@ -136,31 +141,38 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.advance(self.cfg.poll_seconds + 1)
         await self.b.service._advance(visit_id)
         host, guest = [world.service._state["visits"][visit_id] for world in (self.b, self.a)]
-        lines = ["她还真回了头。是我后来把她那句删掉的。",
-                 "我丢的电影票后来在口袋里。散场了我才敢掏。",
-                 "所以你也希望谁先发现你在等？",
-                 "不，我那晚本来就想一个人看。",
-                 "那我给她留张空票。她自己决定去不去。"]
+        self.assertTrue(host["director_opened"])
+        self.assertTrue(guest["director_opened"])
+        self.assertEqual(directions, [])
+        lines = ["她回头了，然后拿爆米花砸了他。原稿里她可是回来道歉的。",
+                 "我还挺喜欢原稿。爆米花多贵啊。我那张票根就在这个口袋里。",
+                 "那她可以把票举起来，叫他还钱。",
+                 "你先帮我看一眼，字印得跟蚂蚁似的。",
+                 "这张票怎么还折了个角？",
+                 "倒是能去。是明晚！我昨天在门口白排了半小时。",
+                 "一张票？那你先进去替我看看爆米花卖多少钱。"]
         for index, line in enumerate(lines):
             world = self.a if index % 2 == 0 else self.b
             world.llm.default_reply = json.dumps({"say": line}, ensure_ascii=False)
             self.advance(self.cfg.poll_seconds + 1)
             await world.service._advance(visit_id)
-        self.advance(self.cfg.poll_seconds + 1)
-        await self.b.service._advance(visit_id)
         self.assertEqual(directions, ["conversation"])
-        self.assertEqual(host["theater_direction"], guest["theater_direction"])
-        self.assertIn("pivot", guest["theater_direction"])
+        self.assertNotIn("theater_direction", guest)
         self.assertEqual(host["log"], guest["log"])
         self.assertEqual([r["text"] for r in host["log"] if r["kind"] == "say"][1:], lines)
-        self.assertFalse(any(r["text"] in host["theater_direction"].values() for r in host["log"]))
+        event = next(row for row in host["log"] if row.get("basis_seq"))
+        self.assertEqual(event["text"], observed)
+        self.assertEqual(host["log"][event["basis_seq"] - 1]["text"], lines[1])
+        self.assertEqual(host["log"][event["seq"]]["text"], lines[5])
+        self.assertFalse(any("这不是角色说的话" in row["text"] for row in host["log"]))
         self.assertNotIn("outing", host)
         self.assertNotIn("shared_activity", host)
         forged = self.b.service._wire(host)
-        forged["theater_direction"]["opening"] = "改写已经确定的题目"
+        forged["log"][event["seq"] - 1]["basis_seq"] = event["seq"]
         with self.assertRaises(ValueError):
             validate_snapshot(guest, forged, now=self.b.clock.now())
         self.b.llm.default_reply = '{"say":"给她留单座，要靠过道的。","leave":true}'
+        self.advance(self.cfg.poll_seconds + 1)
         await self.b.service._advance(visit_id)
         self.assertEqual(host["status"], "completed")
         self.assertEqual(host["log"][-1]["text"], "给她留单座，要靠过道的。")
@@ -190,6 +202,7 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "action_step": fixture.action("沿纸角压出两道细小折痕", 2)}, ensure_ascii=False)
         pending = await self.a.service.invite(self.scope, self.peer_id, manual=True)
         visit_id = pending["id"]
+        self.b.service._state["visits"][visit_id]["director_opened"] = False  # Legacy host.
         await self.b.service._advance(visit_id)
         await self.a.service._advance(visit_id)
         before = len(self.a.llm.calls)
@@ -251,6 +264,7 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.b.llm.replies = ['{"accept":true,"say":"好，杯子还摆在桌边。"}']
         pending = await self.a.service.invite(self.scope, self.peer_id, manual=True)
         visit_id = pending["id"]
+        self.b.service._state["visits"][visit_id]["director_opened"] = False  # Legacy host.
         await self.b.service._advance(visit_id)
         await self.a.service._advance(visit_id)
         self.advance(self.cfg.poll_seconds + 1)
@@ -424,22 +438,25 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         async def director(_scope, stage, snapshot):
             self.assertEqual(stage, "turn")
             reasons.append(snapshot["_director_reason"])
-            return {"event": "纸兔子，已经折成了！" if len(reasons) == 1 else "火车模型忽然在纸兔子旁停住。"}
+            basis = snapshot["log"][-1]["seq"] if len(reasons) == 1 else next(
+                row["seq"] for row in snapshot["log"] if row["text"] == "纸兔子已经折成了。")
+            return {"basis_seq": basis,
+                    "event": "纸兔子，已经折成了！" if len(reasons) == 1 else "纸兔子的耳朵把眼睛弹开了。"}
 
         self.b.port.direct_scene = director
         self.assertFalse(await service._direct_visit(visit_id))
         self.assertEqual(host["next_actor"], h)
         self.assertFalse(await service._direct_visit(visit_id))
-        self.assertEqual(reasons, ["stalled"])
+        self.assertEqual(reasons, ["conversation"])
         host["turns"] = {h: 3, g: 4}
         self.assertFalse(await service._direct_visit(visit_id))  # Silent turns add no public beat.
         for actor, words in ((h, "还有别的么？"), (g, "你先说吧。")):
             self.advance(1)
             service._append(host, actor, "say", words)
         self.assertTrue(await service._direct_visit(visit_id))
-        self.assertEqual(reasons, ["stalled", "stalled"])
-        self.assertEqual(host["next_actor"], g)
-        self.assertEqual(host["log"][-1]["text"], "火车模型忽然在纸兔子旁停住。")
+        self.assertEqual(reasons, ["conversation", "stalled"])
+        self.assertEqual(host["next_actor"], h)
+        self.assertEqual(host["log"][-1]["text"], "纸兔子的耳朵把眼睛弹开了。")
         host["next_actor"] = h
         self.assertEqual(service._director_turn_reason(host, self.b.clock.now()), "")
 
@@ -477,5 +494,6 @@ class VisitTheaterRuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             self.assertFalse(await directing)
-        self.assertEqual(host["status"], "completed")
+        self.assertEqual(host["status"], "interrupted")
+        self.assertEqual(host["end_reason"], "到点时还没接上话，只保留这段开场")
         self.assertFalse(any("迟到的纸鸟" in row["text"] for row in host["log"]))

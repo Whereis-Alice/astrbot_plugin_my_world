@@ -11,7 +11,7 @@ from .history_pages import extended_history, expand_snapshot
 from .activities import apply_action_control, validate_shared_activity
 from .departure import validate_departure_snapshot
 from .theater import THEATER_VERSION, theater_enabled
-from .director import DIRECTOR_VERSION, clean_story_direction, director_enabled
+from .director import DIRECTOR_VERSION, clean_story_direction, director_enabled, scene_event_bases
 
 
 def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) -> dict:
@@ -117,6 +117,12 @@ def validate_snapshot(visit: dict, remote: dict, *, now: float | None = None) ->
             if "theater_in_place" in row and (not director_enabled(visit) or row["kind"] != "action_plan"
                                                or row["theater_in_place"] is not True):
                 raise ValueError("原地动作记录无效")
+            if "basis_seq" in row:
+                seq = row["basis_seq"]
+                if (not director_enabled(visit) or row["kind"] != "event" or row["actor_id"] != visit["host_id"]
+                        or type(seq) is not int or not 1 <= seq <= index
+                        or seq not in scene_event_bases([logs[seq - 1]])):
+                    raise ValueError("现场变化缺少已确认的依据")
             if "action_seqs" in row or "theater_done" in row:
                 references = row.get("action_seqs")
                 if (not director_enabled(visit) or row["kind"] != "result" or row["actor_id"] != visit["host_id"]

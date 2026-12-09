@@ -62,6 +62,18 @@ class VisitRecordContinuityTests(unittest.TestCase):
             self.host.screenshot(path=str(self.shots / f"visit-record-ending-{width}.png"))
         self.assertEqual(self.errors, [])
 
+    def test_unfinished_theater_has_a_footer_below_the_original_lines(self):
+        line = "长针刚自己跳了一格。"
+        self.seed_history(self.visit("unfinished-theater", [
+            {"seq": 1, "actor_id": "away:alice", "kind": "say", "text": line},
+        ], status="interrupted", theater_status="相见到时 · 话还没接上",
+            theater=[{"type": "speech", "side": "remote", "name": "爱丽丝", "text": line}]))
+        play = self.open_record("unfinished-theater").locator(".visits-theater")
+        expect(play.locator(".visits-play-script p")).to_have_text(line)
+        expect(play.locator(".visits-play-footer p")).to_have_text("相见到时 · 话还没接上")
+        expect(play.get_by_role("button", name="下载剧本 HTML")).to_be_visible()
+        self.assertEqual(self.errors, [])
+
     def test_saved_farewell_is_not_repeated_and_missing_legacy_reason_is_explicit(self):
         self.seed_history(self.visit("farewell", [
             {"seq": 1, "actor_id": "home:isla", "kind": "say", "text": "下次再一起喝茶。"},

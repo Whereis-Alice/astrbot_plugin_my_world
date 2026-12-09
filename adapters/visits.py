@@ -37,7 +37,7 @@ from ..core.background_budget import capture_background_admission
 from ..core.planner import same_plan
 from .visit_cards import VisitCardActorMixin
 from .visit_director import director_choice, director_prompt
-from .visit_drama import drama_materials, drama_rules, personal_story_materials, shared_recollection
+from .visit_drama import drama_materials, drama_rules, personal_story_materials
 
 _CONVERSATION_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 _DECISION_FRAME = (
@@ -383,8 +383,7 @@ class VisitActorPort(VisitCardActorMixin):
             return False, "正在处理一件紧急的事"
         return True, ""
 
-    async def _past_visits(self, scope: str, persona_key: str, remote: dict, *,
-                           shared_only: bool = False) -> list[str | list[str]]:
+    async def _past_visits(self, scope: str, persona_key: str, remote: dict) -> list[str]:
         partner = str(remote.get("id") or remote.get("actor_id") or "")
         if not partner:
             return []
@@ -400,15 +399,6 @@ class VisitActorPort(VisitCardActorMixin):
                 continue
             if (row.get("source") == "life_event" and meta.get("kind") == "world_visit" and meta.get("peer_id") == partner
                     and meta.get("persona_key") == persona_key):
-                if shared_only:
-                    proof, content = meta.get("visit_confirmation"), row.get("content")
-                    if (meta.get("confirmed") is True and isinstance(proof, dict) and isinstance(content, str)
-                            and proof.get("content") == hashlib.sha256(content.encode("utf-8")).hexdigest()
-                            and (facts := shared_recollection(content))):
-                        result.append(facts)
-                    if len(result) >= 2:
-                        break
-                    continue
                 result.append(_recall_excerpt(row, meta))
                 if len(result) >= 3:
                     break
@@ -620,10 +610,12 @@ class VisitActorPort(VisitCardActorMixin):
                 materials["failed_unexecuted_choice"] = failed
             if staged:
                 rhythm = theater_context(visit, reviewed_at)
-                if phase in {"propose", "receive", "turn"}:
+                first_turn = phase == "turn" and not (visit.get("turns") or {}).get(own_id)
+                if phase in {"propose", "receive"} or first_turn:
                     materials["own_life"] = personal_story_materials(state, now=reviewed_at, persona_key=local["persona_key"])
-                    materials["shared_recollection"] = await self._past_visits(
-                        scope, local["persona_key"], remote, shared_only=True)
+                elif phase == "turn":
+                    materials.pop("recent_personal_practice", None)
+                    materials.pop("recent_personal_activities", None)
                 if phase in {"turn", "departure"}:
                     signed_log = visit.get("log", [])
                     invitation = next((row for row in signed_log if row.get("kind") == "invitation"), {})
@@ -637,10 +629,6 @@ class VisitActorPort(VisitCardActorMixin):
                     }.items() if value}
                     materials["scene_opening"] = events[-1] if events else ""
                     materials["last_result"] = last_result
-                    direction = visit.get("theater_direction")
-                    if isinstance(direction, dict):
-                        materials["story_direction"] = {key: _text(direction[key], 180) for key in ("opening", "pivot")
-                                                        if isinstance(direction.get(key), str) and direction[key].strip()}
                 materials = drama_materials(materials, rhythm)
                 rules = drama_rules(phase, rhythm)
             else:

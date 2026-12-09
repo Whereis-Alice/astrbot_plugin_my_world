@@ -134,7 +134,7 @@ class VisitRecordCards:
                              for key in ("place", "activity", "event")}
         snapshot["log"] = [{key: copy.deepcopy(row[key]) for key in
                             ("seq", "actor_id", "kind", "text", "at", "say", "action", "result", "speaker", "name",
-                             "action_seqs")
+                             "action_seqs", "basis_seq")
                             if key in row}
                            for row in visit.get("log", [])
                            if isinstance(row, dict) and row.get("kind") in PUBLIC_LOG_KINDS]

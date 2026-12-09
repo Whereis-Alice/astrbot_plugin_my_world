@@ -675,6 +675,8 @@ export function createVisitsPage({root, apiGet, apiPost, el, toast, getSession, 
     }
     section.append(list);
     const footer = el("footer", "visits-play-footer");
+    const playStatus = text(visit.theater_status);
+    if (playStatus) footer.append(el("p", "muted", playStatus));
     const save = el("button", "ghost small", "下载剧本 HTML");
     save.type = "button";
     save.onclick = async () => {

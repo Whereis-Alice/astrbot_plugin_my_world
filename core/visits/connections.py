@@ -12,7 +12,7 @@ from typing import Any
 
 import aiohttp
 
-from ..visit_card import visit_theater_excerpt
+from ..visit_card import unfinished_theater_status, visit_theater_excerpt
 from .config import normalize_url
 from .protocol import ID, RESERVED, TERMINAL, code_id, derive_key, digest, envelope, new_id, public_actor, text, validate_actor, verify
 from .ports import VisitStateError, describe_local
@@ -157,6 +157,8 @@ class WorldConnections(ConversationRouting):
             stored = self._state["visits"].get(row["id"])
             if stored and row["status"] in TERMINAL:
                 row["theater"] = self._history_theater(stored)
+                if status := unfinished_theater_status(stored):
+                    row["theater_status"] = status
         result["diagnostics"] = [row for row in result.get("visits", [])
                                  if not row.get("arrived_at") and row["status"] not in RESERVED]
         for item in result.get("manual_attempts", []):

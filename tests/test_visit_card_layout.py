@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 import pytest
 
 from core.visit_card import build_visit_card_pages, render_visit_card_html, visit_theater_excerpt
+from core.visit_theater import OPENING_TIMEOUT_REASON
 
 
 def visit(log=None, **extra):
@@ -193,6 +194,62 @@ def test_unedited_play_keeps_the_change_that_sets_up_the_last_line():
     picked = [row["text"] for row in visit_theater_excerpt(visit(rows, theater_version=1))]
     assert picked[-2:] == [row[2] for row in lines[-2:]]
     assert len(picked) <= 20
+
+
+def test_unedited_play_keeps_the_confirmed_event_a_character_refers_to():
+    lines = [
+        ("away:alice", "invitation", "你先到就占个能看清钟面的位置。"),
+        ("home:leaf", "say", "人家占个看得到钟面的位子，你过来。"),
+        ("home:leaf", "event", "断钟钟面朝向广场，指针停着不动。"),
+        ("away:alice", "say", "长针刚自己跳了一格，雾也薄了一层，你看得清就开口吧。"),
+        ("home:leaf", "event", "广场角落的鸟飞走了。"),
+        ("home:leaf", "event", "断钟的长针自己跳了一格，钟面上的雾薄了一层，针尖还在轻轻晃。"),
+    ]
+    rows = [{"seq": i, "actor_id": actor, "kind": kind, "text": text}
+            for i, (actor, kind, text) in enumerate(lines, start=1)]
+    source = visit(rows, theater_version=1, local={"id": "home:leaf", "name": "莉耶芙"})
+    assert [row["text"] for row in visit_theater_excerpt(source)] == [row["text"] for row in rows if row["seq"] != 5]
+
+
+def test_play_keeps_an_event_with_its_explicit_trigger_even_without_shared_words():
+    host, guest = "home:isla", "away:alice"
+    rows = [
+        {"seq": 1, "actor_id": host, "kind": "event", "text": "店已经打烊了。"},
+        {"seq": 2, "actor_id": guest, "kind": "say", "text": "你会教我怎么辨认那些歌吗？"},
+        {"seq": 3, "actor_id": host, "kind": "action_plan", "text": "伸手拨动唱机侧面的开关。"},
+        {"seq": 4, "actor_id": host, "kind": "event", "basis_seq": 3, "text": "柜台后传出一阵锣声。"},
+        {"seq": 5, "actor_id": host, "kind": "say", "text": "这张唱片是我姐姐的。"},
+    ]
+    source = visit(rows, theater_version=1, theater_edition={"title": "打烊后的唱片", "rows": [1, 2, 5]})
+    excerpt = visit_theater_excerpt(source)
+    assert [row["text"] for row in excerpt] == [row["text"] for row in rows]
+    assert [entry["type"] for entry in excerpt[2:4]] == ["intent", "chronicle"]
+
+
+@pytest.mark.parametrize(("status", "reason", "host_answer", "expected"), [
+    ("interrupted", "等待串门模型回应超时，这次联系结束", True, "相见中断 · 这一幕未完"),
+    ("interrupted", OPENING_TIMEOUT_REASON, False, "相见到时 · 话还没接上"),
+    ("expired", "", True, "相见到时 · 这一幕未完"),
+    ("completed", "这回先到这里", False, "相见到时 · 话还没接上"),
+    ("completed", "这回先到这里", True, "相处已结束"),
+])
+def test_short_play_closure_distinguishes_interruption_and_unanswered_opening(status, reason, host_answer, expected):
+    host, guest = "home:isla", "away:alice"
+    arrived = 1793657400
+    say = [
+        {"seq": 1, "actor_id": host, "kind": "say", "at": arrived - 10, "text": "到店再讲。"},
+        {"seq": 2, "actor_id": guest, "kind": "say", "at": arrived + 10, "text": "我一直忘了跟你说。"},
+        {"seq": 3, "actor_id": "unknown", "kind": "say", "at": arrived + 20, "text": "没有来源。"},
+    ]
+    if host_answer:
+        say.append({"seq": 4, "actor_id": host, "kind": "say", "at": arrived + 120, "text": "我在听。"})
+    source = visit(say, theater_version=1, host_id=host, guest_id=guest, status=status,
+                   ended_at=arrived + 30 * 60, end_reason=reason)
+    card = build_visit_card_pages(source, compact=True)[0]
+    assert card["status"] == expected
+    assert expected in render_visit_card_html(card)
+    assert [row["text"] for row in visit_theater_excerpt(source)] == [
+        row["text"] for row in say if row["actor_id"] != "unknown"]
 
 
 def test_finished_edition_preserves_invitation_choice_reply_and_actual_result():

@@ -6,6 +6,7 @@ import copy
 import math
 from typing import Any
 
+from ..visit_theater import OPENING_TIMEOUT_REASON
 from .protocol import RESERVED, TERMINAL, clean_decision, clean_scene, clean_theater_edition, new_id, public_actor, digest
 from .activities import (record_action, advance_activity, apply_scene_update,
                          apply_action_control, next_activity_due, activity_context, action_capacity)
@@ -449,7 +450,8 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
         if self.config.outings_enabled and self.config.theater_enabled:
             visit["theater_version"] = THEATER_VERSION
             if callable(getattr(self.actor_port, "direct_scene", None)):
-                visit.update(director_version=DIRECTOR_VERSION, director_opened=False)
+                # Only the host can confirm that the scene needs no separate opening.
+                visit.update(director_version=DIRECTOR_VERSION, director_opened=role == "host")
         return visit
 
     async def _decide(self, visit_id, phase):
@@ -873,7 +875,10 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
             if ended_at is None:
                 return False
             self._advance_shared_clock(visit, now=ended_at)
-            await self._finish(visit, "completed", "这回先到这里", ended_at=ended_at)
+            if director_enabled(visit) and any(not count for count in visit["turns"].values()):
+                await self._finish(visit, "interrupted", OPENING_TIMEOUT_REASON, ended_at=ended_at)
+            else:
+                await self._finish(visit, "completed", "停留时间到，这回先到这里", ended_at=ended_at)
             return True
         shared = visit.get("shared_activity") or {}
         if visit["role"] == "guest" and (outing.get("travel_seconds") or shared.get("action_steps") or shared.get("milestones")):
@@ -2007,9 +2012,15 @@ class VisitFlow(VisitDeparture, VisitDirector, VisitRhythm):
             return
         if visit["next_actor"] != visit["host_id"]:
             return
+        last_seq = len(visit["log"])
         if director_enabled(visit) and await self._direct_visit(visit_id):
             if visit["status"] == "active":
                 await self._send(visit_id, {"op": "sync", "visit": self._wire(visit)})
+            if (visit["status"] != "active" or visit["next_actor"] != visit["host_id"]
+                    or self._activity_waiting(visit)
+                    or not any("basis_seq" in row for row in visit["log"][last_seq:])):
+                return
+        if visit["status"] != "active" or visit["next_actor"] != visit["host_id"]:
             return
         result = await self._decide(visit_id, "turn")
         if not result:

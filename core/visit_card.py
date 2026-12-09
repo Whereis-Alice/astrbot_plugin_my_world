@@ -14,7 +14,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .visit_theater import theater_moments
+from .visit_theater import OPENING_TIMEOUT_REASON, theater_moments
 
 CARD_WIDTH = 900
 CARD_SCALE = 1.5
@@ -80,6 +80,13 @@ def confirmed_farewell_rows(visit: dict) -> set[int]:
     return {row["seq"] for row in (kept_plans | recorded).values() if type(row.get("seq")) is int}
 
 
+def _theater_farewell_rows(visit: dict) -> set[int]:
+    saved = visit.get("farewell_rows")
+    if isinstance(saved, list):
+        return {seq for seq in saved if type(seq) is int}
+    return confirmed_farewell_rows(visit)
+
+
 def confirmed_visit_farewell(visit: dict) -> bool:
     """Use receipt/log or explicit saved leave proof, never wording inference."""
     actors = (visit.get("host_id"), visit.get("guest_id"))
@@ -110,6 +117,38 @@ def visit_card_status(visit: dict, *, now: float | None = None) -> str:
             and type(deadline) in {int, float} and math.isfinite(deadline) and deadline > current):
         return "相处已结束，等待告别"
     return "相处已结束"
+
+
+def unfinished_theater_status(visit: dict) -> str:
+    """Describe closure with verified timing and dialogue, without adding cast lines."""
+    arrived = visit.get("arrived_at")
+    if (visit.get("theater_version") != 1 or type(arrived) not in {int, float}
+            or not math.isfinite(arrived) or arrived <= 0):
+        return ""
+    status = visit.get("status")
+    reason = visit.get("end_reason")
+    if status == "interrupted":
+        if reason == OPENING_TIMEOUT_REASON:
+            return "相见到时 · 话还没接上"
+        return "相见中断 · 这一幕未完"
+    if status == "expired":
+        return "相见到时 · 这一幕未完"
+    if status != "completed" or reason != "这回先到这里":
+        return ""
+    ended = visit.get("ended_at")
+    # The legacy theater used a 30-minute window and this generic closing reason.
+    if type(ended) not in {int, float} or not math.isfinite(ended) or ended < arrived + 30 * 60:
+        return ""
+    actors = (visit.get("host_id"), visit.get("guest_id"))
+    if not all(isinstance(actor, str) and actor for actor in actors) or actors[0] == actors[1]:
+        return ""
+    farewells = _theater_farewell_rows(visit)
+    speakers = {row["actor_id"] for row in visit.get("log") or ()
+                if isinstance(row, dict) and row.get("kind") == "say" and row.get("actor_id") in actors
+                and not (type(row.get("seq")) is int and row["seq"] in farewells)
+                and type(row.get("at")) in {int, float} and arrived < row["at"] < ended
+                and _text(row.get("text"))}
+    return "相见到时 · 话还没接上" if len(speakers) < 2 else ""
 
 
 def _zone(value: str | tzinfo | None) -> tzinfo:
@@ -280,6 +319,8 @@ def _entries(visit: dict, zone: tzinfo, *, merge_steps: bool = True) -> list[dic
                          "action_control": "行动调整"}.get(kind, "共同经历")}
         if kind == "result" and isinstance(row.get("action_seqs"), list):
             entry["action_seqs"] = row["action_seqs"]
+        if kind == "event" and type(row.get("basis_seq")) is int:
+            entry["basis_seq"] = row["basis_seq"]
         if kind == "arrival":
             # The system's stock arrival sentence is represented by the neutral
             # milestone, just as in the journal reader. Keep any actual detail.
@@ -363,15 +404,16 @@ def build_visit_card_pages(visit: dict, *, timezone: str | tzinfo | None = None,
     staged = theater and (visit.get("theater_version") == 1 or bool(edition_rows))
     rows = _entries(visit, zone, merge_steps=not staged)
     if theater:
+        if unfinished := unfinished_theater_status(visit):
+            base["status"] = unfinished
+            if base["end_reason"] in {"这回先到这里", OPENING_TIMEOUT_REASON}:
+                base["end_reason"] = ""
         if title:
             base.update(title=title, activity=place)
         elif len(activity) > 68:
             base["activity"] = activity[:67].rstrip("，、；： ") + "…"
-        farewells = visit.get("farewell_rows")
-        farewell_rows = ({seq for seq in farewells if type(seq) is int} if isinstance(farewells, list)
-                         else confirmed_farewell_rows(visit))
         rows = theater_moments(rows, activity if not title else "", staged=staged,
-                               edition_rows=edition_rows, farewells=farewell_rows)
+                               edition_rows=edition_rows, farewells=_theater_farewell_rows(visit))
         if any(part["text"] == base["end_reason"] for row in rows for part in row["parts"]):
             base["end_reason"] = ""
     if not rows:

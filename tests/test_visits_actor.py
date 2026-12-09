@@ -65,17 +65,16 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["actor_id"], third["actor_id"])
         self.assertNotEqual(first["persona_key"], third["persona_key"])
 
-    async def test_theater_uses_fresh_context_and_only_the_shared_part_of_previous_visits(self):
-        self.port._past_visits = AsyncMock(return_value=[["[我说] 昨天画错一笔倒更像她。"]])
+    async def test_theater_keeps_current_facts_without_looking_up_prior_dialogue(self):
+        self.port._past_visits = AsyncMock(side_effect=AssertionError("old visits should not seed theater"))
         staged = {**self.visit, "theater_version": 1, "outing_version": 1}
-        await self.port.decide(fixture.SESSION, "turn", staged)
-        self.port._past_visits.assert_awaited_once_with(
-            fixture.SESSION, self.local["persona_key"], self.visit["remote"], shared_only=True)
-        call = self.llm.calls[-1]
-        materials = json.loads(call["prompt"])
-        self.assertNotIn("previous_visits", materials)
+        for phase in ("propose", "receive", "turn"):
+            await self.port.decide(fixture.SESSION, phase, staged)
+            materials = json.loads(self.llm.calls[-1]["prompt"])
+            self.assertNotIn("previous_visits", materials)
+            self.assertNotIn("shared_recollection", materials)
+        self.port._past_visits.assert_not_awaited()
         self.assertNotIn("reason", materials)
-        self.assertEqual(materials["shared_recollection"], [["[我说] 昨天画错一笔倒更像她。"]])
         self.assertEqual(materials["confirmed_log"][0]["text"], "棋盘已经摆好了")
         self.assertEqual(materials["scene_rhythm"]["phase"], "opening")
 
@@ -116,12 +115,21 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(materials["own_life"]["experiences"][0]["title"], event["title"])
         self.assertEqual(materials["own_life"]["projects"][0]["then_next_idea"], "试试换成猫讲述。")
         self.assertEqual(materials["local_chat_experiences"], {"recent_local_contact": True})
-        self.assertEqual(materials["story_direction"], {"opening": "假如结尾只有一个角色记得，会怎样？"})
-        self.assertIn("下次给你看没写完的结尾。", materials["shared_recollection"][0][0])
+        self.assertNotIn("story_direction", materials)
+        self.assertNotIn("shared_recollection", materials)
         self.assertIn("我觉得那一段不该让她转身。", [row["text"] for row in materials["confirmed_log"]])
         for text in ("别人的经历", "私人投递的背景", "私下对真人的承诺", "约好的私事", "唯我知道的感受", "导演隐藏的字",
-                     "群友私下说的原话"):
+                     "群友私下说的原话", "下次给你看没写完的结尾。", "假如结尾只有一个角色记得，会怎样？"):
             self.assertNotIn(text, args["prompt"])
+
+        # Once both have started talking, keep the onstage exchange in view.
+        later = {**staged, "turns": {own: 2, friend: 2},
+                 "theater_direction": {"opening": "最开始的提示", "pivot": "门外响起三下敲门声"}}
+        await self.port.decide(fixture.SESSION, "turn", later)
+        materials = json.loads(self.llm.calls[-1]["prompt"])
+        self.assertNotIn("own_life", materials)
+        self.assertNotIn("story_direction", materials)
+        self.assertIn("我觉得那一段不该让她转身。", [row["text"] for row in materials["confirmed_log"]])
 
     async def test_director_uses_creator_and_does_not_get_either_personas_private_material(self):
         creator = types.SimpleNamespace(generate=AsyncMock(return_value=LLMReply(
@@ -160,6 +168,18 @@ class VisitActorTests(unittest.IsolatedAsyncioTestCase):
         confirmed = [row["text"] for row in materials["confirmed_log"]]
         self.assertIn(script[3][2], confirmed)
         self.assertNotIn(script[0][2], confirmed)
+
+    async def test_theater_host_departure_takes_the_hosts_point_of_view(self):
+        self.llm.default_reply = '{"say":"路上慢点。你落下的票根我先夹在书里。"}'
+        staged = {**self.visit, "role": "host", "theater_version": 1, "manual": True,
+                  "status": "completed", "ended_at": self.clock.now(),
+                  "departure_context": {"friend_farewell": "我先回去啦。"}}
+        result = await self.port.decide(fixture.SESSION, "departure", staged)
+        args = self.llm.calls[-1]
+        self.assertEqual(result["say"], "路上慢点。你落下的票根我先夹在书里。")
+        self.assertEqual(json.loads(args["prompt"])["role"], "host")
+        self.assertIn("role为host时你负责道别送客", args["system_prompt"])
+        self.assertNotIn("你本人回家的告别", args["system_prompt"])
 
     async def test_theater_phone_offer_uses_a_short_default_and_shows_real_time_headroom(self):
         self.llm.default_reply = ('{"accept":true,"say":"来试试最后一枚游戏币。",'
