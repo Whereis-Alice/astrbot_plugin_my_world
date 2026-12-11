@@ -34,6 +34,9 @@ class ParticipationHooksMixin:
         """A stopped router event also owns its decision to remain silent."""
         if not self.enabled or self.retired or self.in_self_initiated_call():
             return
+        feature = getattr(self, "feature_enabled", None)
+        if callable(feature) and not feature("proactive_chat"):
+            return
         if event.is_stopped() or event.get_extra("helper_tools_wake_block_llm_request", False):
             return
         if _is_command_event(event) or self._should_expect_reply(event):

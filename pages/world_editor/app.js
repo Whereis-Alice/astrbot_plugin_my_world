@@ -11,7 +11,7 @@ import { familiarityDescriptionEditor, relationshipPromptEditor } from "./relati
 import { thoughtDate, updateThoughtDates } from "./thought-history.js";
 import { createEmotionRecords } from "./emotion-records.js?v=4.49.4";
 import { mountLifeWorkspace } from "./life-workspace.js";
-import { createVisitsPage } from "./visits.js?v=4.55.0";
+import { createVisitsPage } from "./visits.js?v=4.56.0";
 import { openBrowseSettings } from "./browse-settings.js?v=4.34.7";
 import { personAvatar, personColor, bindPeopleSort } from "./people-ui.js";
 import { openRelationshipRulesEditor } from "./relationship-rules.js";
@@ -3286,7 +3286,7 @@ async function startApp() {
   await loadAll();
   syncTopbarHeight();
   // 第一次打开：把她"必须先配的"和"最影响手感的"集中问一遍（关掉也算看过，不反复弹）
-  if (!ui.config || !ui.config.world) return;
+  if (!ui.config || !ui.config.world || ui.config.features?.world === false) return;
   if (ui.config.world.wizard_done !== true) {
     openWizard();
   }
@@ -3310,6 +3310,7 @@ async function loadAll(scope = ui.scope) {
       config.global_config = structuredClone({ world: config.world, schedules: config.schedules });
     }
     ui.config = config;
+    renderFeatureNotice(config.features);
     ui.scope = config.scope ?? scope;
     ui.scopeBlocks = new Set(config.scope_blocks || []);
     ui.tools = tools.tools || [];
@@ -3329,6 +3330,29 @@ async function loadAll(scope = ui.scope) {
     toast(error.message || "加载配置失败");
     return false;
   }
+}
+
+function renderFeatureNotice(features) {
+  let notice = $("feature-notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "feature-notice";
+    notice.className = "banner";
+    document.querySelector("#app main").prepend(notice);
+  }
+  const labels = {
+    inner_thoughts: "内心活动", contacts: "通讯录", relationships: "关系与好感",
+    world: "世界模拟", actions: "虚拟动作", schedules: "日程", events: "事件",
+    autonomous_life: "自主生活", proactive_chat: "主动发言", chat_browse: "聊天浏览",
+    memory: "生活记忆", social_learning: "社交学习", weather: "天气",
+    nickname_sync: "群名片同步", world_generation: "内容生成", world_visits: "世界串门",
+    profile_extraction: "自动画像提取",
+  };
+  const disabled = Object.keys(labels).filter((key) => features?.[key] === false);
+  notice.classList.toggle("hidden", !disabled.length);
+  notice.textContent = disabled.length
+    ? `已关闭：${disabled.map((key) => labels[key]).join("、")}。可在 AstrBot 插件配置 → 功能开关调整；已保存的配置与历史记录仍可查看。`
+    : "";
 }
 
 function renderEverything() {

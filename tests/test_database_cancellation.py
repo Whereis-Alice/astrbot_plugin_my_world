@@ -1,15 +1,50 @@
 """SQLite work must finish before a cancelled state lease admits its successor."""
 
 import asyncio
+from dataclasses import dataclass
 import threading
 import unittest
+from unittest.mock import patch
 
+from core.state import WorldState
 from tests import test_engine as fixture
 
 
 class DatabaseCancellationTests(unittest.IsolatedAsyncioTestCase):
     node_id = 'study'
     asyncSetUp = fixture.EngineTestCase.asyncSetUp
+
+    async def test_ordinary_save_serializes_history_without_copying_the_full_state(self):
+        @dataclass
+        class Detail:
+            text: str
+
+        async with self.engine.session_state(fixture.SESSION) as state:
+            state.ext_data["fixture"] = {"entries": [Detail("晚上的记录")]}
+            state.ephemeral = "only in memory"
+            with patch.object(WorldState, "to_payload", side_effect=AssertionError("full snapshot")):
+                await self.engine.save_state(state)
+            stored = await self.db.call("get_state", fixture.SESSION)
+            self.assertEqual(stored["ext_data"]["fixture"], {"entries": [{"text": "晚上的记录"}]})
+            self.assertNotIn("ephemeral", stored)
+
+    async def test_inference_saves_one_detached_snapshot_on_the_database_worker(self):
+        loop_thread = threading.get_ident()
+        observe = WorldState.to_payload
+        called_on = []
+
+        def record_thread(state):
+            called_on.append(threading.get_ident())
+            return observe(state)
+
+        async with self.engine.session_state(fixture.SESSION) as state:
+            state.ext_data["fixture"] = {"entries": ["原始记录"]}
+            with patch.object(WorldState, "to_payload", record_thread):
+                original = await self.engine.save_state(state, snapshot=True)
+            state.ext_data["fixture"]["entries"].append("之后的记录")
+            self.assertEqual(original["ext_data"]["fixture"]["entries"], ["原始记录"])
+        self.assertEqual(len(called_on), 1)
+        self.assertNotEqual(called_on[0], loop_thread)
 
     async def assert_cancelled_save_keeps_lease(self, *, repeat=False):
         async with self.engine.session_state(fixture.SESSION) as state:

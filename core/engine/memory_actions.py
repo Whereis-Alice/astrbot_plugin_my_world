@@ -47,6 +47,8 @@ class MemoryActionsMixin:
         action: PlannedAction,
     ) -> None:
         """主动回想：把「想回忆什么」翻成检索条件，翻记忆，再带着结果问她一次。"""
+        if not self.feature_enabled("memory"):
+            return None
 
         intent = (action.intent or action.content or "").strip()
         if not intent and action.target_node:
@@ -146,6 +148,8 @@ class MemoryActionsMixin:
         - 事实同类去重、正反冲突自动替换；关系冲突按配置策略处理
           （默认记成"他自称"，唯一槽位按实际会话检查）；同类关系只留一条。
         """
+        if not self.feature_enabled("memory"):
+            return None
 
         session_id = str(outcome.place or outcome.session_id or state.session_id)
         store = getattr(self, "profiles", None)

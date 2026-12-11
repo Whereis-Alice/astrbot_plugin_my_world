@@ -20,6 +20,8 @@ class RecallMixin:
     async def lookup_life_memories(self, session_id: str, persona_id: str, topic: str, *,
                                    focus_user: str = "") -> tuple[list, str]:
         """Bounded optional reranking for explicit lookup, outside the state lock."""
+        if not self.feature_enabled("memory"):
+            return ([], "生活记忆功能已关闭")
         import json
         from ..json_actions import extract_json_object
         from ..life_memory import is_life_memory

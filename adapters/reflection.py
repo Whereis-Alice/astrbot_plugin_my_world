@@ -27,7 +27,10 @@ class ReflectionMixin:
     def _spawn_reflection(self, turn: dict[str, Any]) -> None:
         """把回合复盘放到后台：她说完就完事，复盘慢一点不影响聊天。"""
 
-        if self.retired:
+        if self.retired or not self.enabled:
+            return
+        feature = getattr(self, "feature_enabled", None)
+        if callable(feature) and not any(feature(name) for name in ("inner_thoughts", "relationships", "social_learning")):
             return
         scene = turn.get("scene_snapshot") or {}
         read_owner = restore_visit_chat_owner(scene.get("visit_chat_owner"))

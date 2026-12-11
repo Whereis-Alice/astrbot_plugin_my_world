@@ -590,6 +590,11 @@ class ActionsMixin:
         「每天最多主动找他几次」那套额度只管她自己想找人，不该卡用户配好的日程。
         """
 
+        if not self.feature_enabled("actions") or not self.feature_enabled("world"):
+            return False
+        actions = [action for action in actions
+                   if (action.type != "think" or self.feature_enabled("inner_thoughts"))
+                   and (action.type not in {"recall", "remember"} or self.feature_enabled("memory"))]
         if depth > self.world.limits.max_action_chain_depth:
             outcome.notes.append("动作链超过深度上限，已停止")
             return False

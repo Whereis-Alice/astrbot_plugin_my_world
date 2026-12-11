@@ -732,6 +732,8 @@ class ScheduleMixin:
     @model_operation("schedule", "定时检查到日程执行时机")
     async def run_schedules(self) -> list[TickOutcome]:
         """Each life checks independently; retire shared one-offs after all scopes."""
+        if not self.feature_enabled("schedules"):
+            return []
         import asyncio
         once_done: set[tuple[str, str]] = set()
         signature = self._schedule_signature
@@ -1121,6 +1123,8 @@ class ScheduleMixin:
           传 False 时条件不满足会返回原因，不会硬跑。
         """
 
+        if not all(self.feature_enabled(name) for name in ("world", "actions", "schedules")):
+            return {"ok": False, "reason": "日程或其依赖的世界、动作功能已关闭"}
         if not self.is_enabled(session_id):
             return {"ok": False, "reason": "这个会话不在白名单里"}
         schedule = next(

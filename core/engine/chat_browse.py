@@ -94,6 +94,8 @@ class ChatBrowseMixin:
             "note": "间隔是最短冷却，不是定时任务；空闲、有未读消息和可用设备时才浏览。每次成功读完都会留下想法，是否接话由她自己决定。"}
 
     def start_chat_browse(self, state, action_id: str) -> bool:
+        if not self.feature_enabled("chat_browse"):
+            return False
         if state.current_action or state.current_plan or not self._browse_ready(state, action_id):
             return False
         config, now = self.world.chat_browse, self._now()
@@ -162,6 +164,8 @@ class ChatBrowseMixin:
 
     @session_scoped
     async def _complete_chat_browse(self, session_id: str, action_id: str) -> None:
+        if not self.feature_enabled("chat_browse"):
+            return None
         completed = False
         async with self.session_state(session_id) as state:
             action = state.current_action or {}

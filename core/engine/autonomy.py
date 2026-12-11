@@ -38,7 +38,8 @@ class AutonomyMixin:
         但仍然尊重"她正在忙 / 在睡觉"这些硬条件——只是不再静默吞掉。
         """
 
-        if not self.is_enabled(session_id):
+        if (not self.feature_enabled("world") or not self.feature_enabled("autonomous_life")
+                or not self.is_enabled(session_id)):
             return None
         if active_visit(self, session_id):
             return None

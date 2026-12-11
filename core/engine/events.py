@@ -77,10 +77,14 @@ class EventsMixin:
         return not key or not thread.get("persona_key") or thread["persona_key"] == key
 
     def _event_threads(self, state: WorldState, persona_key: str | None = None) -> list[dict]:
+        if not self.feature_enabled("events"):
+            return []
         return [row for row in state.event_threads if isinstance(row, dict)
                 and self._event_belongs(state, row, persona_key)]
 
     def _pending_event_help(self, state: WorldState, persona_key: str | None = None) -> dict:
+        if not self.feature_enabled("events"):
+            return {}
         info = state.pending_help or {}
         thread = self._thread_by_id(state, str(info.get("thread_id") or ""))
         if (info and self._event_belongs(state, info, persona_key)
@@ -470,6 +474,8 @@ class EventsMixin:
         return pool[-1][0]
 
     def _active_thread(self, state: WorldState, persona_key: str | None = None) -> dict[str, Any] | None:
+        if not self.feature_enabled("events"):
+            return None
         """正在进行中的那件事（同一时间只允许一件）。
 
         优先返回"她正在等群友拿主意"的那条；否则返回最近开的那条未完结线索。
@@ -811,6 +817,8 @@ class EventsMixin:
         self, state: WorldState, node: NodeDef | None, outcome: TickOutcome
     ) -> None:
         """tick 里的那一步：先推进等待中的求助，再看要不要出事。"""
+        if not self.feature_enabled("events"):
+            return None
 
         config = self.world.events
         if not bool(getattr(config, "enabled", True)):
@@ -873,6 +881,8 @@ class EventsMixin:
         roll_info: dict[str, float] | None = None,
     ) -> None:
         """开一件新事（或者给已有线索接上一步）。"""
+        if not self.feature_enabled("events"):
+            return None
 
         paused = self._home_event_visit_pause_reason(state)
         if paused:
@@ -1060,6 +1070,8 @@ class EventsMixin:
         recap: bool = False,
     ) -> None:
         """一步事件：她抉择 →（求助 or 判定）→ 结算。"""
+        if not self.feature_enabled("events"):
+            return None
 
         paused = self._home_event_visit_pause_reason(state)
         if paused:

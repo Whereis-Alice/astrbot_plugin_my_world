@@ -122,8 +122,8 @@ class ScopedConfigMixin:
             from .models import parse_schedules, parse_world
 
             raw_world, raw_schedules = effective_config(
-                self._base_runtime["world"].model_dump(mode="json", by_alias=True),
-                self._base_runtime["schedules"].model_dump(mode="json"),
+                self._base_runtime.get("configured_world", self._base_runtime["world"]).model_dump(mode="json", by_alias=True),
+                self._base_runtime.get("configured_schedules", self._base_runtime["schedules"]).model_dump(mode="json"),
                 overrides,
             )
             world, _ = parse_world(raw_world)
@@ -195,7 +195,7 @@ class ScopedConfigMixin:
 
     def editable_world(self):
         if self.config_scope_id:
-            return self.world.model_dump(mode="json", by_alias=True)
+            return self._scoped_runtime().get("configured_world", self.world).model_dump(mode="json", by_alias=True)
         return self.store.raw_world()
 
     def save_scoped_settings(self, world, *, reason):

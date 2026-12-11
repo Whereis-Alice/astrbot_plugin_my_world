@@ -222,6 +222,8 @@ class GenerationMixin:
         ``actions_per_node`` > 0 时顺带给每个新地点起草几条**地点专属动作**
         （会多花一次内容生成调用）。
         """
+        if not self.feature_enabled("world_generation"):
+            return {"ok": False, "error": "世界生成功能已关闭"}
 
         wanted = clamp_zone_count(count)
         per_zone = clamp_map_nodes_per_zone(nodes_per_zone, default=1)
@@ -388,6 +390,8 @@ class GenerationMixin:
         ``actions_per_node`` > 0 时给每个新地点顺带起草几条地点专属动作，
         让"重建地图"和"这个地方能做什么"一次配齐。
         """
+        if not self.feature_enabled("world_generation"):
+            return {"ok": False, "error": "世界生成功能已关闭"}
 
         wanted = clamp_map_zone_count(count)
         per_zone = clamp_map_nodes_per_zone(
@@ -543,6 +547,8 @@ class GenerationMixin:
         现有地点一并列进 ``remove_nodes``，编辑器确认时连边一起清掉并提醒改动作。
         返回的一律是草稿，不落库。
         """
+        if not self.feature_enabled("world_generation"):
+            return {"ok": False, "error": "世界生成功能已关闭"}
 
         zone = self.world.zone_map().get(str(zone_id or ""))
         if zone is None:
@@ -674,6 +680,8 @@ class GenerationMixin:
         ``existing`` 是前端累积的草稿：``zones`` / ``nodes`` / ``zone_edges``，
         一律只读，不改它。
         """
+        if not self.feature_enabled("world_generation"):
+            return {"ok": False, "error": "世界生成功能已关闭"}
 
         payload = existing if isinstance(existing, dict) else {}
         try:
@@ -892,6 +900,8 @@ class GenerationMixin:
         ``flavor="once"`` 时排的是**一次性安排**：模型写 once + date，
         跑完那一遍插件会把它删掉；默认排的是每天循环的日常作息。
         """
+        if not self.feature_enabled("schedules"):
+            return {"ok": False, "error": "日程功能已关闭"}
 
         wanted = clamp_schedule_count(count)
         session_id = self._generator_session_id()
@@ -1121,6 +1131,8 @@ class GenerationMixin:
 
     async def auto_generate_schedule_scopes(self) -> None:
         """Generate global plans once and each independent schedule library once."""
+        if not self.feature_enabled("schedules"):
+            return None
 
         scopes = [""]
         for session_id in self.tick_session_ids():
@@ -1144,6 +1156,8 @@ class GenerationMixin:
         ``flavor`` 是这一批事件的倾向：``good`` 好事 / ``bad`` 糟心事 /
         ``weird`` 怪事 / ``daily`` 日常小事；留空就是混着来（默认）。
         """
+        if not self.feature_enabled("events"):
+            return {"ok": False, "error": "事件功能已关闭"}
 
         wanted = clamp_event_count(count)
         session_id = self._generator_session_id()

@@ -851,6 +851,8 @@ class SleepMixin:
         否则调用方按返回的 ``mode`` 处理，并且**不要**再交给主人格。
         """
 
+        if not self.feature_enabled("world") or not self.feature_enabled("autonomous_life"):
+            return None
         config = self.world.sleep
         if config.reply_mode == "normal" or not self.is_enabled(ctx.session_id):
             return None

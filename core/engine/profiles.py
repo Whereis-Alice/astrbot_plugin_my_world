@@ -19,7 +19,7 @@ class ProfilesMixin:
         if view is None:
             return None
         service = getattr(self, "profile_weaver_service", None)
-        if service is None or not service.enabled:
+        if service is None or not service.enabled or not self.feature_enabled("contacts"):
             return view
         detail = service.detail_for(session_id, user_id)
         interests = [{"kind": "interest", "text": str(field.get("name") or "") + "：" + str(field.get("value") or "")}
@@ -140,7 +140,7 @@ class ProfilesMixin:
             "last_seen_at": view.last_seen_at,
         }
         service = getattr(self, "profile_weaver_service", None)
-        if service is not None and service.enabled:
+        if service is not None and service.enabled and self.feature_enabled("contacts"):
             detail = service.detail_for(session_id, user_id)
             result["facts"] = contact_knowledge(detail, result["facts"])["facts"]
             fields = {item.get("name"): item.get("value") for item in detail.get("fields") or []}
@@ -193,6 +193,17 @@ class ProfilesMixin:
         session_id = str(getattr(ctx, "session_id", "") or state.session_id)
         user_id = str(getattr(ctx, "user_id", "") or "")
         person = self.person_payload(session_id, user_id) if user_id else None
+        if not self.feature_enabled("contacts") or not self.feature_enabled("relationships"):
+            import json
+            if not person:
+                return ""
+            data = {"name": person.get("name") or user_id}
+            if self.feature_enabled("contacts"):
+                data.update(facts=person.get("facts", []), digest=person.get("digest", ""),
+                            call_me=person.get("call_me", ""), call_him=person.get("call_him", ""))
+            if self.feature_enabled("relationships"):
+                data.update(relationship=person.get("relationship", {}), affinity=person.get("affinity", 0))
+            return "# 当前说话人的资料\n" + json.dumps(data, ensure_ascii=False)
         if person is not None and context_request is not None:
             feeling = self.context_emotion(state, context_request)
             if feeling and feeling["kind"] == "grudge":
@@ -426,7 +437,7 @@ class ProfilesMixin:
         except Exception:
             pass
         service = getattr(self, "profile_weaver_service", None)
-        if service is not None and service.enabled:
+        if service is not None and service.enabled and self.feature_enabled("contacts"):
             service._sync_latest_legacy_profiles()
             return ""
         result = await self.sync_profile_weaver_by_session(data_root)

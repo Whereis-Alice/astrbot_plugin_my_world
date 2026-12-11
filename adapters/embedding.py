@@ -45,9 +45,14 @@ class AstrBotEmbedding:
     def update_schema(self) -> None:
         """Dashboard reads this in-memory schema; never rewrite the schema file."""
         schema = getattr(self.plugin.config, "schema", None)
-        if isinstance(schema, dict) and "embedding_provider_id" in schema:
+        if isinstance(schema, dict):
             current = str(self.plugin.config.get("embedding_provider_id") or "")
-            schema["embedding_provider_id"]["options"] = list(dict.fromkeys(["", *[row["id"] for row in self.choices()], *([current] if current else [])]))
+            options = list(dict.fromkeys(["", *[row["id"] for row in self.choices()], *([current] if current else [])]))
+            # Both the visible folded setting and retained flat schema can be
+            # consumed by AstrBot versions or other plugins during migration.
+            for items in (schema, schema.get("models", {}).get("items", {})):
+                if isinstance(items, dict) and isinstance(items.get("embedding_provider_id"), dict):
+                    items["embedding_provider_id"]["options"] = options.copy()
 
     async def embed(self, texts: list[str], provider_id: str = "") -> list[list[float]]:
         info = self.describe(provider_id)

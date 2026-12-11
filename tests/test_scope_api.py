@@ -10,9 +10,36 @@ from unittest.mock import AsyncMock, patch
 
 from tests.test_web_routes import load_plugin_module
 from core.profile_weaver_store import AuditActor
+from core.features import FeatureFlags
 
 
 class ScopeApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_runtime_modules_cannot_be_forced_from_state_api(self):
+        self.plugin.config["features"] = {"schedules": False, "nickname_sync": False}
+        self.plugin.features = FeatureFlags.from_mapping(self.plugin.config["features"])
+        self.plugin.engine.features = self.plugin.features
+        self.plugin.engine.reload_config()
+        self.plugin.engine.run_schedule_now = AsyncMock()
+        self.plugin.engine.set_nickname = AsyncMock()
+        for action in ("run_schedule", "set_nickname", "reset_nickname"):
+            result = await self.call("state/action", method="POST", action=action,
+                                     session=self.session, force=True, schedule_id="manual", nickname="新名片")
+            self.assertEqual(result["status_code"], 403, result)
+        self.plugin.engine.run_schedule_now.assert_not_awaited()
+        self.plugin.engine.set_nickname.assert_not_awaited()
+
+    async def test_core_only_config_view_keeps_original_world_preferences(self):
+        before = (await self.call("config"))["data"]
+        self.plugin.config["features"] = {"preset": "core_only"}
+        self.plugin.features = FeatureFlags.from_mapping(self.plugin.config["features"])
+        self.plugin.engine.features = self.plugin.features
+        self.plugin.engine.reload_config()
+        after = (await self.call("config"))["data"]
+        self.assertEqual(after["world"], before["world"])
+        self.assertEqual(after["schedules"], before["schedules"])
+        self.assertFalse(after["features"]["world"])
+        self.assertTrue(after["features"]["relationships"])
+
     async def test_whitelist_is_explicit_global_and_survives_stale_world_saves(self):
         self.assertFalse(self.plugin.engine.speech_allowed(self.session, "event"))
         stale = self.plugin.store.raw_world()

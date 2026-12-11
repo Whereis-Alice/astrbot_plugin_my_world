@@ -13,9 +13,13 @@ from ..profile import ProfileStore
 from ..prompt import PromptBuilder
 from ..state import WorldState
 from ..state_dynamics import StateDynamics
+from ..features import FeatureFlags, apply_runtime_features
 
 
 class ConfigMixin:
+    def feature_enabled(self, name: str) -> bool:
+        return getattr(self, "features", FeatureFlags()).enabled(name)
+
     # ================= 配置 =================
 
     # ---------------- 扩展挂载点 ----------------
@@ -137,6 +141,8 @@ class ConfigMixin:
         return warnings
 
     def _make_runtime(self, world, schedules) -> dict[str, Any]:
+        configured_world, configured_schedules = world, schedules
+        world, schedules = apply_runtime_features(world, schedules, getattr(self, "features", FeatureFlags()))
         # 情绪两轴需要"现在是几点"和"现实时间"：交给演化器自己取，
         # 免得每个调用点都要把 now / hour 传一遍。
         dynamics = StateDynamics(
@@ -150,7 +156,8 @@ class ConfigMixin:
         memory.semantic.provider = self.embedding
         # 用户画像：按实际会话各存一份，记忆回答"发生过什么"，它回答"这个人是谁"
         profiles = ProfileStore(
-            self.db.raw, world, group_of=self.state_key, day_provider=self._today_key, now_provider=self._now
+            self.db.raw, world, group_of=self.state_key, day_provider=self._today_key,
+            now_provider=self._now, features=getattr(self, "features", None),
         )
         # 睡眠整理：消化记忆 + 更新画像 + 写梦（小睡只做轻整理）
         consolidator = Consolidator(
@@ -178,6 +185,7 @@ class ConfigMixin:
         )
         consolidator.prompts = prompts
         consolidator.set_world(world)
-        return dict(world=world, schedules=schedules, dynamics=dynamics, memory=memory,
+        return dict(world=world, schedules=schedules, configured_world=configured_world,
+                    configured_schedules=configured_schedules, dynamics=dynamics, memory=memory,
                     profiles=profiles, consolidator=consolidator, decider=decider,
                     engagement=engagement, prompts=prompts)

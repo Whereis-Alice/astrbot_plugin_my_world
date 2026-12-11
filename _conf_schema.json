@@ -1,157 +1,1061 @@
 {
+  "features": {
+    "type": "object",
+    "description": "功能开关",
+    "hint": "先选择功能模式，再按需配置各模块。关闭不会删除已有记录。",
+    "collapsed": false,
+    "items": {
+      "preset": {
+        "type": "string",
+        "description": "功能模式",
+        "default": "custom",
+        "options": [
+          "custom",
+          "core_only"
+        ],
+        "labels": [
+          "自定义独立开关",
+          "只保留内心活动、通讯录、关系与好感"
+        ],
+        "hint": "精简模式优先于下方开关，只启用内心活动、通讯录、关系与好感。切回自定义恢复下方选择。各开关只限制小世界，不改变 AstrBot 原生回复或其它插件。",
+        "obvious_hint": true
+      },
+      "inner_thoughts": {
+        "type": "bool",
+        "description": "启用内心活动",
+        "default": true,
+        "hint": "允许生成、记录和注入她自己的内心活动。"
+      },
+      "contacts": {
+        "type": "bool",
+        "description": "启用通讯录",
+        "default": true,
+        "hint": "允许小世界维护、查询和注入人物资料；不依赖地图、生活或自主发言。"
+      },
+      "relationships": {
+        "type": "bool",
+        "description": "启用关系与好感",
+        "default": true,
+        "hint": "允许更新与注入关系、好感和芥蒂；不依赖地图或自主生活。"
+      },
+      "world": {
+        "type": "bool",
+        "description": "启用世界地图与场景",
+        "default": true,
+        "hint": "允许地图、位置与场景参与运行和聊天上下文。"
+      },
+      "actions": {
+        "type": "bool",
+        "description": "启用世界动作",
+        "default": true,
+        "hint": "允许执行小世界动作；不控制 AstrBot 原生工具。"
+      },
+      "schedules": {
+        "type": "bool",
+        "description": "启用日程",
+        "default": true,
+        "hint": "允许运行日程和提供小世界日程工具。"
+      },
+      "events": {
+        "type": "bool",
+        "description": "启用世界事件",
+        "default": true,
+        "hint": "允许产生、推进和结算世界事件。"
+      },
+      "autonomous_life": {
+        "type": "bool",
+        "description": "启用自主生活",
+        "default": true,
+        "hint": "允许后台生活规划与事项推进；内心活动、通讯录、关系可独立保留。"
+      },
+      "proactive_chat": {
+        "type": "bool",
+        "description": "启用自主发言",
+        "default": true,
+        "hint": "允许小世界主动接话、找人、分享和问候；还需原有会话授权。"
+      },
+      "chat_browse": {
+        "type": "bool",
+        "description": "启用安静翻消息",
+        "default": true,
+        "hint": "允许后台浏览近期聊天与产生阅读感想；还需手机与电脑设置。"
+      },
+      "memory": {
+        "type": "bool",
+        "description": "启用生活记忆、日历与日记",
+        "default": true,
+        "hint": "允许小世界写入、检索、整理和注入生活记忆、日历与日记。"
+      },
+      "social_learning": {
+        "type": "bool",
+        "description": "启用社交学习",
+        "default": true,
+        "hint": "允许从互动中整理社交习惯；关系与好感本身可独立运行。"
+      },
+      "weather": {
+        "type": "bool",
+        "description": "启用天气",
+        "default": true,
+        "hint": "允许天气刷新、工具查询与天气上下文。"
+      },
+      "nickname_sync": {
+        "type": "bool",
+        "description": "启用群名片同步",
+        "default": true,
+        "hint": "允许小世界按状态修改群名片；串门名片还需串门开关。"
+      },
+      "world_generation": {
+        "type": "bool",
+        "description": "启用世界内容生成",
+        "default": true,
+        "hint": "允许使用模型生成地图、动作、日程等世界内容。"
+      },
+      "world_visits": {
+        "type": "bool",
+        "description": "启用友邻世界与串门",
+        "default": true,
+        "hint": "允许串门服务和相关工具；还需串门设置里的启用开关。"
+      },
+      "profile_extraction": {
+        "type": "bool",
+        "description": "启用画像自动提取",
+        "default": true,
+        "hint": "允许自动提取人物画像；还需通讯录和原有提取开关。"
+      }
+    }
+  },
+  "runtime": {
+    "type": "object",
+    "description": "运行与回复",
+    "hint": "总开关、回复方式、后台节奏和调试。",
+    "collapsed": true,
+    "items": {
+      "enabled": {
+        "description": "启用插件",
+        "hint": "插件总开关。关掉后不监听消息、不接管回复、不推进世界时钟。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "reply_mode": {
+        "invisible": true,
+        "description": "回复方式",
+        "hint": "inject（默认，推荐）：只把她的世界与处境注入宿主请求，主回复、工具循环、发送全走 AstrBot 原生；takeover：旧版自己调模型自己发（已废弃，仅作迁移兜底）。",
+        "obvious_hint": true,
+        "type": "string",
+        "default": "inject"
+      },
+      "tick_interval": {
+        "description": "tick 间隔（秒）",
+        "hint": "世界时钟走一格 = 1 tick，动作和走路的耗时都按 tick 算。默认 60 秒。",
+        "obvious_hint": true,
+        "type": "int",
+        "default": 60
+      },
+      "decider_interval": {
+        "description": "自主决策间隔（秒）",
+        "hint": "多久评估一次「接下来做什么」。默认 300 秒。",
+        "obvious_hint": true,
+        "type": "int",
+        "default": 300
+      },
+      "debug": {
+        "description": "调试日志",
+        "hint": "把提示词、模型返回、动作校验写进后台日志（含群聊内容，注意隐私）。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": false
+      },
+      "reply_hook_bridge": {
+        "description": "插件自己发送的消息也过其他插件的钩子",
+        "hint": "插件自己发送主动消息时，补发 AstrBot 的钩子（LLM 响应后 / 发送前 / 发完消息），方便其他插件处理。正常聊天的主回复由 AstrBot 原生管线发送；这个开关只影响插件发送的消息。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "expose_schedule_tools": {
+        "description": "把日程工具交给主人格",
+        "hint": "开着（默认）时，AstrBot 的大模型能看到 mw_schedule_list / mw_schedule_add / mw_schedule_remove 三个工具，用户可以直接跟她说「把日程改到七点」。工具本来就多的话可以关掉：这三个工具会从工具管理器里摘掉，每个会话的请求都能少背三条。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "migrate_from_original": {
+        "invisible": true,
+        "description": "自动接管原插件的数据",
+        "hint": "第一次启动时，如果本插件的数据目录还是空的、而同一台机器上的原插件（astrbot_plugin_virtual_world）有数据，就把那份地图 / 动作 / 日程 / 记忆 / 日志整份复制过来（只复制一次，绝不覆盖已有数据）。确认没问题后记得把原插件停用——两个同时跑会各写各的库。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "log_level": {
+        "description": "日志级别",
+        "hint": "DEBUG / INFO / WARNING / ERROR。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": "INFO"
+      }
+    }
+  },
+  "models": {
+    "type": "object",
+    "description": "模型与内容生成",
+    "hint": "各模型槽位独立选择；留空跟随 AstrBot 当前会话默认模型。",
+    "collapsed": true,
+    "items": {
+      "speech_provider_id": {
+        "description": "说话模型（回复 / 主动接话）",
+        "hint": "正常回复、主动接话和串门台词使用此模型，思考与台词在同一次请求中完成。配置后只使用所选 Provider；留空跟随 AstrBot 当前会话默认模型。正常回复保留 AstrBot 原生 Agent 与工具流程。",
+        "_special": "select_provider",
+        "obvious_hint": true,
+        "type": "string",
+        "default": ""
+      },
+      "llm_provider_id": {
+        "description": "生活规划模型（安静生活）",
+        "hint": "负责独处时的生活决策、计划与简短心里话，不影响其他模型槽位。配置后只使用所选 Provider；留空跟随 AstrBot 当前会话默认模型。「内心活动」记录还会收录说话时产生的心里话，不是模型完整推理过程。",
+        "_special": "select_provider",
+        "obvious_hint": true,
+        "type": "string",
+        "default": ""
+      },
+      "helper_provider_id": {
+        "description": "工具整理模型（可选）",
+        "hint": "整理工具、搜索和天气结果，以及图片与话题的文字关系。可选响应快的文本模型；留空跟随 AstrBot 当前会话默认模型，不继承生活规划模型。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "vision_provider_id": {
+        "description": "图片转述模型（可选，多模态）",
+        "hint": "指定支持图片输入的模型，将群聊或工具返回的图片转述成文字。留空保留 AstrBot 原生图片处理，不额外调用图片转述模型；实际回复模型需支持图片，或由 AstrBot 配置图片转述。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "judge_provider_id": {
+        "description": "轻量判断模型（可选）",
+        "hint": "负责挑选、打分、工具参数补全与回合复盘等结构化判断。可选稳定输出 JSON 的模型；留空跟随 AstrBot 当前会话默认模型，不继承其他槽位。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "creator_provider_id": {
+        "description": "世界内容生成模型（可选）",
+        "hint": "生成区域、地点、动作、日程、事件草稿、日历和日记。留空跟随 AstrBot 当前会话默认模型；如需单独控制生成成本，可在这里指定模型。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "generator_timeout_minutes": {
+        "description": "生成超时（分钟）",
+        "hint": "一键重建地图 / 批量生成这类大活可能要跑几分钟，超过这个时间才算超时。填 0 = 不超时。默认 10 分钟。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 10
+      },
+      "consolidate_provider_id": {
+        "description": "记忆整理模型（可选）",
+        "hint": "睡眠或手动整理时，分别归纳人物资料与生活经历，也用于提炼梦境。留空跟随 AstrBot 当前会话默认模型，不继承生活规划或工具整理模型。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "embedding_provider_id": {
+        "description": "生活记忆嵌入模型",
+        "hint": "选择 AstrBot 已配置的嵌入模型，复用它的地址和密钥。列表在插件加载时更新；新增模型后重载插件。留空不指定默认模型，可在编辑器「记忆与资料 → 生活记忆」中单独选择。语义召回默认启用；没有可用嵌入模型时自动使用关键词。",
+        "type": "string",
+        "default": "",
+        "options": [
+          ""
+        ]
+      },
+      "event_provider_id": {
+        "description": "事件结算模型（可选）",
+        "hint": "根据已发生的行动与判定，整理事件结果及情绪、能力变化。留空跟随 AstrBot 当前会话默认模型，不继承其他槽位。",
+        "_special": "select_provider",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "sampling": {
+    "type": "object",
+    "description": "模型采样参数",
+    "hint": "仅在接管采样参数时应用。",
+    "collapsed": true,
+    "items": {
+      "sampling_enabled": {
+        "description": "接管采样参数",
+        "hint": "关着（默认）＝用 Provider 自己的设置。打开后本插件发起的调用会带上下面几个采样参数——多轮聊天复读、腔调固定，一半是采样参数的事。Provider 不认这些参数时会自动退回只用温度，不会让回复挂掉。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": false
+      },
+      "sampling_temperature": {
+        "description": "温度",
+        "hint": "越小越稳、越大越发散。角色扮演一般 0.8~1.0；调太高会开始胡言乱语。",
+        "obvious_hint": false,
+        "type": "float",
+        "default": 0.9
+      },
+      "sampling_top_p": {
+        "description": "top_p",
+        "hint": "核采样：只从累积概率前 p 的词里选。一般留 1.0（不裁剪），要收紧可以试 0.9。",
+        "obvious_hint": false,
+        "type": "float",
+        "default": 1.0
+      },
+      "sampling_frequency_penalty": {
+        "description": "重复惩罚（frequency）",
+        "hint": "按出现次数惩罚重复词，治「复读」最直接。0 = 不罚，常用 0.2~0.6；调太高会让话变得别扭。",
+        "obvious_hint": false,
+        "type": "float",
+        "default": 0.3
+      },
+      "sampling_presence_penalty": {
+        "description": "新话题奖励（presence）",
+        "hint": "只要出现过就罚，鼓励说没说过的新内容。0 = 关闭，常用 0~0.3。",
+        "obvious_hint": false,
+        "type": "float",
+        "default": 0.0
+      }
+    }
+  },
+  "editor": {
+    "type": "object",
+    "description": "网页编辑器",
+    "hint": "编辑器访问与密码设置。",
+    "collapsed": true,
+    "items": {
+      "web_enabled": {
+        "description": "启用网页编辑器",
+        "hint": "在 WebUI 插件详情页显示「小世界」。地图、动作、日程、记忆都在里面配。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "web_password": {
+        "description": "编辑器访问密码",
+        "hint": "留空直接用 WebUI 的登录鉴权；填了就要求额外输一次密码。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "contacts": {
+    "type": "object",
+    "description": "通讯录与画像",
+    "hint": "人物字段、提示词与工具设置；关系与好感规则继续在小世界页面管理。",
+    "collapsed": true,
+    "items": {
+      "weaver_enabled": {
+        "description": "启用通讯录画像内核",
+        "hint": "启用字段画像、字段锁、审计、历史、导入导出与备份。首次启动会自动继承原「心迹画像」的数据。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_session_based": {
+        "description": "画像是否按会话隔离",
+        "hint": "默认开启，原心迹画像的多会话记录保持隔离；关闭后同一用户才会跨群共享一份画像。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_default_fields": {
+        "description": "画像基础字段",
+        "hint": "字段会作为通讯录中的固定栏目，也可在画像中创建自定义字段。建议保留「备注」在最后。",
+        "obvious_hint": false,
+        "type": "list",
+        "default": [
+          "昵称",
+          "性别",
+          "年龄",
+          "所在地",
+          "生日",
+          "爱吃",
+          "忌口",
+          "爱好",
+          "职业",
+          "重要节日",
+          "恐惧/弱点",
+          "作息规律",
+          "技能水平",
+          "健康状况",
+          "宠物",
+          "MBTI",
+          "星座",
+          "时区",
+          "常用语言",
+          "沟通偏好",
+          "禁忌话题",
+          "代词",
+          "喜欢的话题",
+          "口头禅",
+          "当前目标",
+          "备注"
+        ]
+      },
+      "weaver_auto_adopt_new_builtin_fields": {
+        "description": "升级时补齐新增画像字段",
+        "hint": "自动补齐预设中的基础画像字段，保留你的排序与主动删减。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_builtin_fields_adopted_version": {
+        "description": "画像字段已补齐到的版本",
+        "hint": "插件自动维护，请勿手动修改。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": ""
+      },
+      "weaver_llm_tools_enabled": {
+        "description": "启用通讯录查询与画像工具",
+        "hint": "启用 mw_profile_lookup 主动查询当前会话可见的联系人、关系和经历，并保留 profileweaver_* 工具维护当前说话人的画像。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_inject_when_empty": {
+        "description": "画像为空时也注入完整字段说明",
+        "hint": "关闭更省 token；开启会让模型更积极建立第一份画像。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": false
+      },
+      "weaver_prompt_template": {
+        "description": "画像提示词模板",
+        "hint": "留空使用内置模板。支持 {sender_id} {sender_name} {session_scope} {profile_summary} {field_catalog} {custom_field_catalog} {tool_names}。",
+        "obvious_hint": false,
+        "type": "text",
+        "default": ""
+      }
+    }
+  },
+  "profile_extraction": {
+    "type": "object",
+    "description": "画像自动提取",
+    "hint": "自动提取的开关、输入长度和工具步数。",
+    "collapsed": true,
+    "items": {
+      "weaver_proactive_extraction_enabled": {
+        "description": "启用画像自动提取",
+        "hint": "简单明确的自述用本地规则零 token 写入；复杂的稳定自述才追加一次很短的画像工具循环。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_proactive_extraction_min_message_length": {
+        "description": "自动画像提取最短消息长度",
+        "hint": "太短的消息不触发自动提取。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 4
+      },
+      "weaver_proactive_extraction_max_message_length": {
+        "description": "自动画像提取最长消息长度",
+        "hint": "长消息不自动提取，避免把整段聊天或转述误存进画像。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 120
+      },
+      "weaver_proactive_extraction_max_steps": {
+        "description": "自动画像提取工具步数",
+        "hint": "建议 1～2 步；越高越耗 token。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 2
+      }
+    }
+  },
+  "profile_security": {
+    "type": "object",
+    "description": "画像权限与隐私",
+    "hint": "身份校验、字段锁、群聊查看与编辑权限。",
+    "collapsed": true,
+    "items": {
+      "weaver_llm_write_denylist": {
+        "description": "禁止模型写入的画像字段",
+        "hint": "这些字段仍可由用户或管理员在通讯录中手动维护。默认保护健康信息。",
+        "obvious_hint": false,
+        "type": "list",
+        "default": [
+          "健康状况"
+        ]
+      },
+      "weaver_allow_llm_custom_fields": {
+        "description": "允许模型创建画像自定义字段",
+        "hint": "基础字段不够时可新增当前用户专属栏目。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_allow_user_custom_fields": {
+        "description": "允许在通讯录创建自定义字段",
+        "hint": "关闭后只能编辑基础字段。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_strict_identity_guard": {
+        "description": "启用当前说话人身份护栏",
+        "hint": "消息明显提到其他人且缺少明确自述时，拒绝自动写入，避免记错对象。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_evidence_match_mode": {
+        "description": "画像依据校验严格度",
+        "hint": "strict 要求原样引用；normalized 忽略空白和全半角标点；loose 允许少量改写。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": "normalized",
+        "options": [
+          "strict",
+          "normalized",
+          "loose"
+        ],
+        "labels": [
+          "原样引用",
+          "忽略空白与标点",
+          "允许少量改写"
+        ]
+      },
+      "weaver_allow_profile_in_group": {
+        "description": "允许在群聊查看自己的画像",
+        "hint": "关闭时群聊里的画像查询会被拒绝，只允许私聊查看。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": false
+      },
+      "weaver_group_profile_denied_msg": {
+        "description": "群聊查看画像被拒绝时的提示",
+        "hint": "只在群聊画像查询被拦截时发送。",
+        "obvious_hint": false,
+        "type": "text",
+        "default": "画像内容可能涉及隐私，请私聊查看。"
+      },
+      "weaver_webui_allow_edit": {
+        "description": "允许在通讯录页修改画像",
+        "hint": "关闭后详细画像变成只读；关系、好感度和事实仍按原通讯录权限管理。",
+        "obvious_hint": true,
+        "type": "bool",
+        "default": true
+      },
+      "weaver_export_mask_user_ids": {
+        "description": "默认脱敏导出用户 ID",
+        "hint": "开启后导出的 JSON 只能查看和统计，无法重新导入。备份下载不受影响。",
+        "obvious_hint": false,
+        "type": "bool",
+        "default": false
+      },
+      "weaver_field_lock_scope": {
+        "description": "字段锁拦截范围",
+        "hint": "llm_only 只拦模型；llm_and_user 也拦用户命令；strict 需要先解锁才能改。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": "llm_only",
+        "options": [
+          "llm_only",
+          "llm_and_user",
+          "strict"
+        ],
+        "labels": [
+          "仅拦截模型",
+          "拦截模型与用户命令",
+          "所有来源都必须先解锁"
+        ]
+      }
+    }
+  },
+  "profile_storage": {
+    "type": "object",
+    "description": "画像存储与维护",
+    "hint": "字段长度、审计日志、备份保留和调试等级。",
+    "collapsed": true,
+    "items": {
+      "weaver_max_notes_count": {
+        "description": "备注最多保留几条",
+        "hint": "超出后自动挤掉最旧备注。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 5
+      },
+      "weaver_custom_field_name_max_length": {
+        "description": "自定义字段名最大长度",
+        "hint": "过长的字段名会让提示词变得臃肿。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 16
+      },
+      "weaver_field_value_max_length": {
+        "description": "画像字段值最大长度",
+        "hint": "避免把整段聊天记录塞进一个字段。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 160
+      },
+      "weaver_audit_log_max_mb": {
+        "description": "画像审计日志大小上限",
+        "hint": "超过后自动轮转，单位 MB。",
+        "obvious_hint": false,
+        "type": "float",
+        "default": 8
+      },
+      "weaver_audit_log_keep_rotated": {
+        "description": "画像审计归档保留份数",
+        "hint": "0 表示轮转后只保留当前日志。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 5
+      },
+      "weaver_backup_retention_days": {
+        "description": "画像备份保留天数",
+        "hint": "0 表示不按天清理。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 14
+      },
+      "weaver_backup_max_count": {
+        "description": "画像备份最多保留份数",
+        "hint": "0 表示不按份数清理。",
+        "obvious_hint": false,
+        "type": "int",
+        "default": 60
+      },
+      "weaver_debug_log_level": {
+        "description": "画像调试日志级别",
+        "hint": "DEBUG 会记录自动提取与字段锁的更多细节。",
+        "obvious_hint": false,
+        "type": "string",
+        "default": "INFO",
+        "options": [
+          "INFO",
+          "DEBUG"
+        ]
+      }
+    }
+  },
+  "visits": {
+    "type": "object",
+    "description": "友邻世界与串门",
+    "hint": "网络监听、接待时间、自主邀请与模型预算。",
+    "collapsed": true,
+    "items": {
+      "visits_enabled": {
+        "description": "启用友邻世界与串门",
+        "hint": "默认关闭。开启后在小世界页面「友邻与串门」配对双方世界，先提出邀请、对方接受后才到访。只开放专用串门接口。修改通信配置后重载插件。",
+        "type": "bool",
+        "default": false,
+        "obvious_hint": true
+      },
+      "visits_listen_host": {
+        "description": "串门监听地址",
+        "hint": "默认 0.0.0.0；域名反向代理在本机时可设为 127.0.0.1。关闭串门时不监听。",
+        "type": "string",
+        "default": "0.0.0.0"
+      },
+      "visits_listen_port": {
+        "description": "串门专用端口",
+        "hint": "默认 38471。直连填写服务器 IP:38471；域名可反向代理到本端口。与 AstrBot 面板端口独立。",
+        "type": "int",
+        "default": 38471,
+        "obvious_hint": true
+      },
+      "visits_public_url": {
+        "description": "串门对外地址",
+        "hint": "填写对方可访问的 http://服务器IP:38471 或 https://你的域名，支持反向代理路径前缀。它是自己的接待地址；对方地址在友邻配对页填写。",
+        "type": "string",
+        "default": "",
+        "obvious_hint": true
+      },
+      "visits_conversation_aliases": {
+        "description": "串门同群标识",
+        "hint": "用于QQ官方OpenID与OneBot数字群等不同会话身份，也支持私聊。每行填写 本机完整会话ID=共同标识，例如 default:GroupMessage:123456789=tea-group；对端对应会话填写相同标识。标识为1～80位ASCII字母、数字、点、下划线或短横线，须以字母或数字开头，最多128行。只对已启用且平台可用的真实会话生效，保留原身份；同会话不同标识或同类会话的同标识指向多份生活时不采用该映射。群聊与私聊分开匹配。不会按群名猜测，也不向对端公开原始会话ID。修改后刷新友邻角色目录。",
+        "type": "list",
+        "default": [],
+        "obvious_hint": true
+      },
+      "visits_auto_enabled": {
+        "description": "允许她自主提出串门邀请",
+        "hint": "总开关开启且存在已配对友邻时生效。默认各自每天可主动邀请每位友邻一次；对方来访不占自己的次数。睡觉或忙碌时不强行出门，提出邀请后仍由对方决定是否接受。",
+        "type": "bool",
+        "default": true
+      },
+      "visits_auto_probability": {
+        "description": "每位友邻每日自主邀请概率",
+        "hint": "0～1，默认 1（100%）。每位友邻每天分别抽一次，重启不重抽；设为 0.05 可恢复低概率相遇。自然语言邀请跳过概率。",
+        "type": "float",
+        "default": 1.0
+      },
+      "visits_daily_peer_limit": {
+        "description": "每位友邻每日主动邀请上限",
+        "hint": "0～5，默认 1。按角色当地日期和每个友邻世界分别计数：两个友邻世界每天各一次，同一服务器的角色共用额度；双方接受并确认到访才计入，失败或拒绝不占次数但保留邀请间隔。来访和自然语言邀请不占自主次数，0 关闭自主邀请。",
+        "type": "int",
+        "default": 1
+      },
+      "visits_auto_interval_minutes": {
+        "description": "自主邀请间隔分钟",
+        "hint": "0～1440，默认 60。同一个她的两次自主邀请至少相隔一小时；上一趟结束后再等合适机会，不连续赶场。自然语言邀请跳过此间隔。",
+        "type": "int",
+        "default": 60
+      },
+      "visits_weekly_limit": {
+        "description": "旧版每周自主邀请上限（兼容项）",
+        "hint": "新版使用每日上限，不再按周计数。旧值 0 保留关闭自主邀请；需要恢复时设为 1。正数不限制每日邀请次数。",
+        "type": "int",
+        "default": 1
+      },
+      "visits_outings_enabled": {
+        "invisible": true,
+        "description": "持续共同活动",
+        "hint": "与支持新版活动的友邻协商持续游玩，在地点或事件节点交流；已有旧旅程继续原来的经过。",
+        "type": "bool",
+        "default": true
+      },
+      "visits_duration_minutes": {
+        "invisible": true,
+        "description": "旧协议停留分钟（兼容项）",
+        "hint": "仅用于旧版友邻和升级前的旅程。持续共同活动按双方约定的时间推进，真人可以随时叫她归家。",
+        "type": "int",
+        "default": 30
+      },
+      "visits_turns_per_actor": {
+        "invisible": true,
+        "description": "旧协议发言次数（兼容项）",
+        "hint": "只兼容旧版回合式旅程。新版共同活动不以发言次数结束相见。",
+        "type": "int",
+        "default": 3
+      },
+      "visits_max_calls": {
+        "invisible": true,
+        "description": "旧协议旅程调用上限（兼容项）",
+        "hint": "只限制旧协议自主旅程。人工安排不扣自主额度，新版活动以低频节点交流。",
+        "type": "int",
+        "default": 12
+      },
+      "visits_daily_calls": {
+        "description": "每份生活每日自主串门模型调用上限",
+        "hint": "默认0，不限制每日调用次数；可选1～240设置上限。仍记录实际模型调用与用量。此项与每天每家主动邀请次数、日常后台预算分开。真人安排的整趟相见不扣自主额度。",
+        "type": "int",
+        "default": 0
+      },
+      "visits_daily_tokens": {
+        "description": "每份生活每日串门 Token 上限",
+        "hint": "默认0，不额外限制自主串门 Token。真人安排的相见不扣此额度；自主请求未返回完整用量时保留保守占位。",
+        "type": "int",
+        "default": 0
+      },
+      "visits_max_output_tokens": {
+        "description": "串门单次模型输出上限",
+        "hint": "默认 240 Token，台词、动作和自己的感受在同次输出中给出。小模型需足够空间生成有效 JSON。",
+        "type": "int",
+        "default": 240
+      },
+      "visits_timeout_seconds": {
+        "description": "串门网络与模型等待上限秒",
+        "hint": "默认 45 秒。失败有限重试，重发已生成结果时不重复调用模型。",
+        "type": "int",
+        "default": 45
+      },
+      "visits_actor": {
+        "invisible": true,
+        "description": "旧版自然语言权限（兼容项）",
+        "hint": "新人工邀请向已启用会话开放，仍使用管理员配好的友邻；此项保留旧配置。",
+        "type": "string",
+        "default": "all",
+        "options": [
+          "admin",
+          "all"
+        ]
+      },
+      "visits_reception_start": {
+        "description": "串门接待开始小时",
+        "hint": "按接待方当地时间，默认 8 点。与结束小时相同表示全天，跨午夜也支持；仍尊重实际睡眠和忙碌状态。",
+        "type": "int",
+        "default": 8
+      },
+      "visits_reception_end": {
+        "description": "串门接待结束小时",
+        "hint": "默认 22 点，结束小时不包含在内。时间窗只控制邀请与接待，不会把既有旅程强行改写成已完成。",
+        "type": "int",
+        "default": 22
+      }
+    }
+  },
+  "visits_cards": {
+    "type": "object",
+    "description": "串门名片与记录卡片",
+    "hint": "名片状态、记录长卡片与发送目标。",
+    "collapsed": true,
+    "items": {
+      "visits_record_card_enabled": {
+        "description": "相见结束后自动发送记录长卡片",
+        "hint": "默认关闭。将已到访的相见经过排成清晰长图，优先本地 t2i 渲染，失败自动回退。仅发送开启后结束的新相见记录，历史记录不补发。在小世界「友邻与串门 → 友邻与生活设置」选择接收会话。",
+        "type": "bool",
+        "default": false,
+        "obvious_hint": true
+      },
+      "visits_card_enabled": {
+        "description": "串门群名片随行动更新",
+        "hint": "根据已确认的赶路、本人行动、共同活动和等待阶段显示短状态。正常名片由现有管理插件决定；串门结束后沿用其恢复规则。关闭后只显示接待或拜访。",
+        "type": "bool",
+        "default": true,
+        "obvious_hint": true
+      },
+      "visits_card_model_enabled": {
+        "description": "用模型生成串门短状态",
+        "hint": "在事实变化时后台生成简短自然的状态，并缓存结果。文案须引用当前行动或阶段，不能编造结果；生成等待或失败时使用行动短词。使用现有后台模型预算，开关不影响世界决策。",
+        "type": "bool",
+        "default": true
+      },
+      "visits_card_provider_id": {
+        "description": "串门名片状态模型（可选）",
+        "hint": "仅负责串门群名片上的短状态，可选响应快的文本模型。留空跟随 AstrBot 当前会话默认模型，不继承生活规划或说话模型。",
+        "_special": "select_provider",
+        "type": "string",
+        "default": "",
+        "obvious_hint": true
+      },
+      "visits_card_max_length": {
+        "description": "串门名片状态最多字数",
+        "hint": "6～20字，默认12字，只限制状态部分。完整群名片仍使用现有名片管理方的长度规则。",
+        "type": "int",
+        "default": 12
+      },
+      "visits_record_card_sessions": {
+        "description": "接收相见长卡片的会话",
+        "hint": "推荐在小世界「友邻与串门」中勾选实际群聊或私聊。只向勾选会话发送其所属生活的相见记录；共享生活的多个会话需分别选择。留空不发送。",
+        "type": "list",
+        "default": []
+      }
+    }
+  },
   "enabled": {
     "description": "启用插件",
     "hint": "插件总开关。关掉后不监听消息、不接管回复、不推进世界时钟。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "web_enabled": {
     "description": "启用网页编辑器",
     "hint": "在 WebUI 插件详情页显示「小世界」。地图、动作、日程、记忆都在里面配。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "visits_enabled": {
     "description": "启用友邻世界与串门",
     "hint": "默认关闭。开启后在小世界页面「友邻与串门」配对双方世界，先提出邀请、对方接受后才到访。只开放专用串门接口。修改通信配置后重载插件。",
-    "type": "bool", "default": false, "obvious_hint": true
+    "type": "bool",
+    "default": false,
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_record_card_enabled": {
     "description": "相见结束后自动发送记录长卡片",
     "hint": "默认关闭。将已到访的相见经过排成清晰长图，优先本地 t2i 渲染，失败自动回退。仅发送开启后结束的新相见记录，历史记录不补发。在小世界「友邻与串门 → 友邻与生活设置」选择接收会话。",
-    "type": "bool", "default": false, "obvious_hint": true
+    "type": "bool",
+    "default": false,
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_card_enabled": {
     "description": "串门群名片随行动更新",
     "hint": "根据已确认的赶路、本人行动、共同活动和等待阶段显示短状态。正常名片由现有管理插件决定；串门结束后沿用其恢复规则。关闭后只显示接待或拜访。",
-    "type": "bool", "default": true, "obvious_hint": true
+    "type": "bool",
+    "default": true,
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_card_model_enabled": {
     "description": "用模型生成串门短状态",
     "hint": "在事实变化时后台生成简短自然的状态，并缓存结果。文案须引用当前行动或阶段，不能编造结果；生成等待或失败时使用行动短词。使用现有后台模型预算，开关不影响世界决策。",
-    "type": "bool", "default": true
+    "type": "bool",
+    "default": true,
+    "invisible": true
   },
   "visits_card_provider_id": {
     "description": "串门名片状态模型（可选）",
     "hint": "仅负责串门群名片上的短状态，可选响应快的文本模型。留空跟随 AstrBot 当前会话默认模型，不继承生活规划或说话模型。",
-    "_special": "select_provider", "type": "string", "default": "", "obvious_hint": true
+    "_special": "select_provider",
+    "type": "string",
+    "default": "",
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_card_max_length": {
     "description": "串门名片状态最多字数",
     "hint": "6～20字，默认12字，只限制状态部分。完整群名片仍使用现有名片管理方的长度规则。",
-    "type": "int", "default": 12
+    "type": "int",
+    "default": 12,
+    "invisible": true
   },
   "visits_record_card_sessions": {
     "description": "接收相见长卡片的会话",
     "hint": "推荐在小世界「友邻与串门」中勾选实际群聊或私聊。只向勾选会话发送其所属生活的相见记录；共享生活的多个会话需分别选择。留空不发送。",
-    "type": "list", "default": []
+    "type": "list",
+    "default": [],
+    "invisible": true
   },
   "visits_listen_host": {
     "description": "串门监听地址",
     "hint": "默认 0.0.0.0；域名反向代理在本机时可设为 127.0.0.1。关闭串门时不监听。",
-    "type": "string", "default": "0.0.0.0"
+    "type": "string",
+    "default": "0.0.0.0",
+    "invisible": true
   },
   "visits_listen_port": {
     "description": "串门专用端口",
     "hint": "默认 38471。直连填写服务器 IP:38471；域名可反向代理到本端口。与 AstrBot 面板端口独立。",
-    "type": "int", "default": 38471, "obvious_hint": true
+    "type": "int",
+    "default": 38471,
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_public_url": {
     "description": "串门对外地址",
     "hint": "填写对方可访问的 http://服务器IP:38471 或 https://你的域名，支持反向代理路径前缀。它是自己的接待地址；对方地址在友邻配对页填写。",
-    "type": "string", "default": "", "obvious_hint": true
+    "type": "string",
+    "default": "",
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_conversation_aliases": {
     "description": "串门同群标识",
     "hint": "用于QQ官方OpenID与OneBot数字群等不同会话身份，也支持私聊。每行填写 本机完整会话ID=共同标识，例如 default:GroupMessage:123456789=tea-group；对端对应会话填写相同标识。标识为1～80位ASCII字母、数字、点、下划线或短横线，须以字母或数字开头，最多128行。只对已启用且平台可用的真实会话生效，保留原身份；同会话不同标识或同类会话的同标识指向多份生活时不采用该映射。群聊与私聊分开匹配。不会按群名猜测，也不向对端公开原始会话ID。修改后刷新友邻角色目录。",
-    "type": "list", "default": [], "obvious_hint": true
+    "type": "list",
+    "default": [],
+    "obvious_hint": true,
+    "invisible": true
   },
   "visits_auto_enabled": {
     "description": "允许她自主提出串门邀请",
     "hint": "总开关开启且存在已配对友邻时生效。默认各自每天可主动邀请每位友邻一次；对方来访不占自己的次数。睡觉或忙碌时不强行出门，提出邀请后仍由对方决定是否接受。",
-    "type": "bool", "default": true
+    "type": "bool",
+    "default": true,
+    "invisible": true
   },
   "visits_auto_probability": {
     "description": "每位友邻每日自主邀请概率",
     "hint": "0～1，默认 1（100%）。每位友邻每天分别抽一次，重启不重抽；设为 0.05 可恢复低概率相遇。自然语言邀请跳过概率。",
-    "type": "float", "default": 1.0
+    "type": "float",
+    "default": 1.0,
+    "invisible": true
   },
   "visits_daily_peer_limit": {
     "description": "每位友邻每日主动邀请上限",
     "hint": "0～5，默认 1。按角色当地日期和每个友邻世界分别计数：两个友邻世界每天各一次，同一服务器的角色共用额度；双方接受并确认到访才计入，失败或拒绝不占次数但保留邀请间隔。来访和自然语言邀请不占自主次数，0 关闭自主邀请。",
-    "type": "int", "default": 1
+    "type": "int",
+    "default": 1,
+    "invisible": true
   },
   "visits_auto_interval_minutes": {
     "description": "自主邀请间隔分钟",
     "hint": "0～1440，默认 60。同一个她的两次自主邀请至少相隔一小时；上一趟结束后再等合适机会，不连续赶场。自然语言邀请跳过此间隔。",
-    "type": "int", "default": 60
+    "type": "int",
+    "default": 60,
+    "invisible": true
   },
   "visits_weekly_limit": {
     "description": "旧版每周自主邀请上限（兼容项）",
     "hint": "新版使用每日上限，不再按周计数。旧值 0 保留关闭自主邀请；需要恢复时设为 1。正数不限制每日邀请次数。",
-    "type": "int", "default": 1
+    "type": "int",
+    "default": 1,
+    "invisible": true
   },
   "visits_outings_enabled": {
     "invisible": true,
     "description": "持续共同活动",
     "hint": "与支持新版活动的友邻协商持续游玩，在地点或事件节点交流；已有旧旅程继续原来的经过。",
-    "type": "bool", "default": true
+    "type": "bool",
+    "default": true
   },
   "visits_duration_minutes": {
     "invisible": true,
     "description": "旧协议停留分钟（兼容项）",
     "hint": "仅用于旧版友邻和升级前的旅程。持续共同活动按双方约定的时间推进，真人可以随时叫她归家。",
-    "type": "int", "default": 30
+    "type": "int",
+    "default": 30
   },
   "visits_turns_per_actor": {
     "invisible": true,
     "description": "旧协议发言次数（兼容项）",
     "hint": "只兼容旧版回合式旅程。新版共同活动不以发言次数结束相见。",
-    "type": "int", "default": 3
+    "type": "int",
+    "default": 3
   },
   "visits_max_calls": {
     "invisible": true,
     "description": "旧协议旅程调用上限（兼容项）",
     "hint": "只限制旧协议自主旅程。人工安排不扣自主额度，新版活动以低频节点交流。",
-    "type": "int", "default": 12
+    "type": "int",
+    "default": 12
   },
   "visits_daily_calls": {
     "description": "每份生活每日自主串门模型调用上限",
     "hint": "默认0，不限制每日调用次数；可选1～240设置上限。仍记录实际模型调用与用量。此项与每天每家主动邀请次数、日常后台预算分开。真人安排的整趟相见不扣自主额度。",
-    "type": "int", "default": 0
+    "type": "int",
+    "default": 0,
+    "invisible": true
   },
   "visits_daily_tokens": {
     "description": "每份生活每日串门 Token 上限",
     "hint": "默认0，不额外限制自主串门 Token。真人安排的相见不扣此额度；自主请求未返回完整用量时保留保守占位。",
-    "type": "int", "default": 0
+    "type": "int",
+    "default": 0,
+    "invisible": true
   },
   "visits_max_output_tokens": {
     "description": "串门单次模型输出上限",
     "hint": "默认 240 Token，台词、动作和自己的感受在同次输出中给出。小模型需足够空间生成有效 JSON。",
-    "type": "int", "default": 240
+    "type": "int",
+    "default": 240,
+    "invisible": true
   },
   "visits_timeout_seconds": {
     "description": "串门网络与模型等待上限秒",
     "hint": "默认 45 秒。失败有限重试，重发已生成结果时不重复调用模型。",
-    "type": "int", "default": 45
+    "type": "int",
+    "default": 45,
+    "invisible": true
   },
   "visits_actor": {
     "invisible": true,
     "description": "旧版自然语言权限（兼容项）",
     "hint": "新人工邀请向已启用会话开放，仍使用管理员配好的友邻；此项保留旧配置。",
-    "type": "string", "default": "all", "options": ["admin", "all"]
+    "type": "string",
+    "default": "all",
+    "options": [
+      "admin",
+      "all"
+    ]
   },
   "visits_reception_start": {
     "description": "串门接待开始小时",
     "hint": "按接待方当地时间，默认 8 点。与结束小时相同表示全天，跨午夜也支持；仍尊重实际睡眠和忙碌状态。",
-    "type": "int", "default": 8
+    "type": "int",
+    "default": 8,
+    "invisible": true
   },
   "visits_reception_end": {
     "description": "串门接待结束小时",
     "hint": "默认 22 点，结束小时不包含在内。时间窗只控制邀请与接待，不会把既有旅程强行改写成已完成。",
-    "type": "int", "default": 22
+    "type": "int",
+    "default": 22,
+    "invisible": true
   },
   "reply_mode": {
     "invisible": true,
@@ -167,7 +1071,8 @@
     "_special": "select_provider",
     "obvious_hint": true,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "llm_provider_id": {
     "description": "生活规划模型（安静生活）",
@@ -175,42 +1080,48 @@
     "_special": "select_provider",
     "obvious_hint": true,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "sampling_enabled": {
     "description": "接管采样参数",
     "hint": "关着（默认）＝用 Provider 自己的设置。打开后本插件发起的调用会带上下面几个采样参数——多轮聊天复读、腔调固定，一半是采样参数的事。Provider 不认这些参数时会自动退回只用温度，不会让回复挂掉。",
     "obvious_hint": false,
     "type": "bool",
-    "default": false
+    "default": false,
+    "invisible": true
   },
   "sampling_temperature": {
     "description": "温度",
     "hint": "越小越稳、越大越发散。角色扮演一般 0.8~1.0；调太高会开始胡言乱语。",
     "obvious_hint": false,
     "type": "float",
-    "default": 0.9
+    "default": 0.9,
+    "invisible": true
   },
   "sampling_top_p": {
     "description": "top_p",
     "hint": "核采样：只从累积概率前 p 的词里选。一般留 1.0（不裁剪），要收紧可以试 0.9。",
     "obvious_hint": false,
     "type": "float",
-    "default": 1.0
+    "default": 1.0,
+    "invisible": true
   },
   "sampling_frequency_penalty": {
     "description": "重复惩罚（frequency）",
     "hint": "按出现次数惩罚重复词，治「复读」最直接。0 = 不罚，常用 0.2~0.6；调太高会让话变得别扭。",
     "obvious_hint": false,
     "type": "float",
-    "default": 0.3
+    "default": 0.3,
+    "invisible": true
   },
   "sampling_presence_penalty": {
     "description": "新话题奖励（presence）",
     "hint": "只要出现过就罚，鼓励说没说过的新内容。0 = 关闭，常用 0~0.3。",
     "obvious_hint": false,
     "type": "float",
-    "default": 0.0
+    "default": 0.0,
+    "invisible": true
   },
   "helper_provider_id": {
     "description": "工具整理模型（可选）",
@@ -218,7 +1129,8 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "vision_provider_id": {
     "description": "图片转述模型（可选，多模态）",
@@ -226,7 +1138,8 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "judge_provider_id": {
     "description": "轻量判断模型（可选）",
@@ -234,7 +1147,8 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "creator_provider_id": {
     "description": "世界内容生成模型（可选）",
@@ -242,14 +1156,16 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "generator_timeout_minutes": {
     "description": "生成超时（分钟）",
     "hint": "一键重建地图 / 批量生成这类大活可能要跑几分钟，超过这个时间才算超时。填 0 = 不超时。默认 10 分钟。",
     "obvious_hint": false,
     "type": "int",
-    "default": 10
+    "default": 10,
+    "invisible": true
   },
   "consolidate_provider_id": {
     "description": "记忆整理模型（可选）",
@@ -257,14 +1173,18 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "embedding_provider_id": {
     "description": "生活记忆嵌入模型",
     "hint": "选择 AstrBot 已配置的嵌入模型，复用它的地址和密钥。列表在插件加载时更新；新增模型后重载插件。留空不指定默认模型，可在编辑器「记忆与资料 → 生活记忆」中单独选择。语义召回默认启用；没有可用嵌入模型时自动使用关键词。",
     "type": "string",
     "default": "",
-    "options": [""]
+    "options": [
+      ""
+    ],
+    "invisible": true
   },
   "event_provider_id": {
     "description": "事件结算模型（可选）",
@@ -272,49 +1192,56 @@
     "_special": "select_provider",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "tick_interval": {
     "description": "tick 间隔（秒）",
     "hint": "世界时钟走一格 = 1 tick，动作和走路的耗时都按 tick 算。默认 60 秒。",
     "obvious_hint": true,
     "type": "int",
-    "default": 60
+    "default": 60,
+    "invisible": true
   },
   "decider_interval": {
     "description": "自主决策间隔（秒）",
     "hint": "多久评估一次「接下来做什么」。默认 300 秒。",
     "obvious_hint": true,
     "type": "int",
-    "default": 300
+    "default": 300,
+    "invisible": true
   },
   "web_password": {
     "description": "编辑器访问密码",
     "hint": "留空直接用 WebUI 的登录鉴权；填了就要求额外输一次密码。",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "debug": {
     "description": "调试日志",
     "hint": "把提示词、模型返回、动作校验写进后台日志（含群聊内容，注意隐私）。",
     "obvious_hint": false,
     "type": "bool",
-    "default": false
+    "default": false,
+    "invisible": true
   },
   "reply_hook_bridge": {
     "description": "插件自己发送的消息也过其他插件的钩子",
     "hint": "插件自己发送主动消息时，补发 AstrBot 的钩子（LLM 响应后 / 发送前 / 发完消息），方便其他插件处理。正常聊天的主回复由 AstrBot 原生管线发送；这个开关只影响插件发送的消息。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "expose_schedule_tools": {
     "description": "把日程工具交给主人格",
     "hint": "开着（默认）时，AstrBot 的大模型能看到 mw_schedule_list / mw_schedule_add / mw_schedule_remove 三个工具，用户可以直接跟她说「把日程改到七点」。工具本来就多的话可以关掉：这三个工具会从工具管理器里摘掉，每个会话的请求都能少背三条。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "migrate_from_original": {
     "invisible": true,
@@ -329,14 +1256,16 @@
     "hint": "启用字段画像、字段锁、审计、历史、导入导出与备份。首次启动会自动继承原「心迹画像」的数据。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_session_based": {
     "description": "画像是否按会话隔离",
     "hint": "默认开启，原心迹画像的多会话记录保持隔离；关闭后同一用户才会跨群共享一份画像。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_default_fields": {
     "description": "画像基础字段",
@@ -370,70 +1299,80 @@
       "口头禅",
       "当前目标",
       "备注"
-    ]
+    ],
+    "invisible": true
   },
   "weaver_auto_adopt_new_builtin_fields": {
     "description": "升级时补齐新增画像字段",
     "hint": "自动补齐预设中的基础画像字段，保留你的排序与主动删减。",
     "obvious_hint": false,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_builtin_fields_adopted_version": {
     "description": "画像字段已补齐到的版本",
     "hint": "插件自动维护，请勿手动修改。",
     "obvious_hint": false,
     "type": "string",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "weaver_llm_tools_enabled": {
     "description": "启用通讯录查询与画像工具",
     "hint": "启用 mw_profile_lookup 主动查询当前会话可见的联系人、关系和经历，并保留 profileweaver_* 工具维护当前说话人的画像。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_proactive_extraction_enabled": {
     "description": "启用画像自动提取",
     "hint": "简单明确的自述用本地规则零 token 写入；复杂的稳定自述才追加一次很短的画像工具循环。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_proactive_extraction_min_message_length": {
     "description": "自动画像提取最短消息长度",
     "hint": "太短的消息不触发自动提取。",
     "obvious_hint": false,
     "type": "int",
-    "default": 4
+    "default": 4,
+    "invisible": true
   },
   "weaver_proactive_extraction_max_message_length": {
     "description": "自动画像提取最长消息长度",
     "hint": "长消息不自动提取，避免把整段聊天或转述误存进画像。",
     "obvious_hint": false,
     "type": "int",
-    "default": 120
+    "default": 120,
+    "invisible": true
   },
   "weaver_proactive_extraction_max_steps": {
     "description": "自动画像提取工具步数",
     "hint": "建议 1～2 步；越高越耗 token。",
     "obvious_hint": false,
     "type": "int",
-    "default": 2
+    "default": 2,
+    "invisible": true
   },
   "weaver_inject_when_empty": {
     "description": "画像为空时也注入完整字段说明",
     "hint": "关闭更省 token；开启会让模型更积极建立第一份画像。",
     "obvious_hint": false,
     "type": "bool",
-    "default": false
+    "default": false,
+    "invisible": true
   },
   "weaver_prompt_template": {
     "description": "画像提示词模板",
     "hint": "留空使用内置模板。支持 {sender_id} {sender_name} {session_scope} {profile_summary} {field_catalog} {custom_field_catalog} {tool_names}。",
     "obvious_hint": false,
     "type": "text",
-    "default": ""
+    "default": "",
+    "invisible": true
   },
   "weaver_llm_write_denylist": {
     "description": "禁止模型写入的画像字段",
@@ -442,28 +1381,32 @@
     "type": "list",
     "default": [
       "健康状况"
-    ]
+    ],
+    "invisible": true
   },
   "weaver_allow_llm_custom_fields": {
     "description": "允许模型创建画像自定义字段",
     "hint": "基础字段不够时可新增当前用户专属栏目。",
     "obvious_hint": false,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_allow_user_custom_fields": {
     "description": "允许在通讯录创建自定义字段",
     "hint": "关闭后只能编辑基础字段。",
     "obvious_hint": false,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_strict_identity_guard": {
     "description": "启用当前说话人身份护栏",
     "hint": "消息明显提到其他人且缺少明确自述时，拒绝自动写入，避免记错对象。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_evidence_match_mode": {
     "description": "画像依据校验严格度",
@@ -480,35 +1423,40 @@
       "原样引用",
       "忽略空白与标点",
       "允许少量改写"
-    ]
+    ],
+    "invisible": true
   },
   "weaver_allow_profile_in_group": {
     "description": "允许在群聊查看自己的画像",
     "hint": "关闭时群聊里的画像查询会被拒绝，只允许私聊查看。",
     "obvious_hint": true,
     "type": "bool",
-    "default": false
+    "default": false,
+    "invisible": true
   },
   "weaver_group_profile_denied_msg": {
     "description": "群聊查看画像被拒绝时的提示",
     "hint": "只在群聊画像查询被拦截时发送。",
     "obvious_hint": false,
     "type": "text",
-    "default": "画像内容可能涉及隐私，请私聊查看。"
+    "default": "画像内容可能涉及隐私，请私聊查看。",
+    "invisible": true
   },
   "weaver_webui_allow_edit": {
     "description": "允许在通讯录页修改画像",
     "hint": "关闭后详细画像变成只读；关系、好感度和事实仍按原通讯录权限管理。",
     "obvious_hint": true,
     "type": "bool",
-    "default": true
+    "default": true,
+    "invisible": true
   },
   "weaver_export_mask_user_ids": {
     "description": "默认脱敏导出用户 ID",
     "hint": "开启后导出的 JSON 只能查看和统计，无法重新导入。备份下载不受影响。",
     "obvious_hint": false,
     "type": "bool",
-    "default": false
+    "default": false,
+    "invisible": true
   },
   "weaver_field_lock_scope": {
     "description": "字段锁拦截范围",
@@ -525,56 +1473,64 @@
       "仅拦截模型",
       "拦截模型与用户命令",
       "所有来源都必须先解锁"
-    ]
+    ],
+    "invisible": true
   },
   "weaver_max_notes_count": {
     "description": "备注最多保留几条",
     "hint": "超出后自动挤掉最旧备注。",
     "obvious_hint": false,
     "type": "int",
-    "default": 5
+    "default": 5,
+    "invisible": true
   },
   "weaver_custom_field_name_max_length": {
     "description": "自定义字段名最大长度",
     "hint": "过长的字段名会让提示词变得臃肿。",
     "obvious_hint": false,
     "type": "int",
-    "default": 16
+    "default": 16,
+    "invisible": true
   },
   "weaver_field_value_max_length": {
     "description": "画像字段值最大长度",
     "hint": "避免把整段聊天记录塞进一个字段。",
     "obvious_hint": false,
     "type": "int",
-    "default": 160
+    "default": 160,
+    "invisible": true
   },
   "weaver_audit_log_max_mb": {
     "description": "画像审计日志大小上限",
     "hint": "超过后自动轮转，单位 MB。",
     "obvious_hint": false,
     "type": "float",
-    "default": 8
+    "default": 8,
+    "invisible": true
   },
   "weaver_audit_log_keep_rotated": {
     "description": "画像审计归档保留份数",
     "hint": "0 表示轮转后只保留当前日志。",
     "obvious_hint": false,
     "type": "int",
-    "default": 5
+    "default": 5,
+    "invisible": true
   },
   "weaver_backup_retention_days": {
     "description": "画像备份保留天数",
     "hint": "0 表示不按天清理。",
     "obvious_hint": false,
     "type": "int",
-    "default": 14
+    "default": 14,
+    "invisible": true
   },
   "weaver_backup_max_count": {
     "description": "画像备份最多保留份数",
     "hint": "0 表示不按份数清理。",
     "obvious_hint": false,
     "type": "int",
-    "default": 60
+    "default": 60,
+    "invisible": true
   },
   "weaver_debug_log_level": {
     "description": "画像调试日志级别",
@@ -585,13 +1541,21 @@
     "options": [
       "INFO",
       "DEBUG"
-    ]
+    ],
+    "invisible": true
   },
   "log_level": {
     "description": "日志级别",
     "hint": "DEBUG / INFO / WARNING / ERROR。",
     "obvious_hint": false,
     "type": "string",
-    "default": "INFO"
+    "default": "INFO",
+    "invisible": true
+  },
+  "_config_layout_version": {
+    "type": "int",
+    "description": "配置布局迁移版本",
+    "default": 0,
+    "invisible": true
   }
 }

@@ -186,8 +186,10 @@ class ProfileStore:
         group_of: Any = None,
         day_provider: Callable[[float], str] | None = None,
         now_provider: Callable[[], float] | None = None,
+        features: Any = None,
     ) -> None:
         self.db = db
+        self.features = features
         self.world = world
         self._group_of = group_of
         """旧数据迁移时使用；新画像、关系和好感均按实际会话保存。"""
@@ -211,7 +213,10 @@ class ProfileStore:
         return str(session_id or "").strip()
 
     def enabled(self) -> bool:
-        return bool(self.config.enabled)
+        return bool(self.config.enabled and (self.feature_enabled("contacts") or self.feature_enabled("relationships")))
+
+    def feature_enabled(self, name: str) -> bool:
+        return self.features is None or self.features.enabled(name)
 
     def profile(self, session_id: str, user_id: str) -> dict[str, Any] | None:
         key, uid = self.group_key(session_id), str(user_id or "")
@@ -287,7 +292,7 @@ class ProfileStore:
             message_count=count + (1 if count_message else 0),
             digest=digest,
         )
-        if row is None:
+        if row is None and self.feature_enabled("relationships"):
             self.ensure_default_bond(session_id, uid, now=stamp)
             baseline = self.db.relationship_baseline(uid) if seed else None
             if baseline is not None:
@@ -298,6 +303,8 @@ class ProfileStore:
 
     def set_card(self, session_id: str, user_id: str, card: str) -> bool:
         """记下他在这个群的群名片（协议端给得到时才写）。"""
+        if not self.feature_enabled("contacts"):
+            return False
 
         key, uid = self.group_key(session_id), str(user_id or "")
         text = " ".join(str(card or "").split())
@@ -319,6 +326,8 @@ class ProfileStore:
 
     def set_note(self, session_id: str, user_id: str, note: str) -> None:
         """主人手写的备注（不进模型，只显示）。"""
+        if not self.feature_enabled("contacts"):
+            return None
 
         key, uid = self.group_key(session_id), str(user_id or "")
         row = self.db.get_user_profile(group_id=key, user_id=uid)
@@ -342,6 +351,8 @@ class ProfileStore:
         只有"他明确说"（``explicit``）才允许覆盖已有的称呼——不然群里的一句玩笑
         会把称呼改得乱七八糟；黑名单里的称呼直接拒绝。
         """
+        if not self.feature_enabled("contacts"):
+            return {"ok": False, "reason": "通讯录功能已关闭"}
 
         key, uid = self.group_key(session_id), str(user_id or "")
         row = self.db.get_user_profile(group_id=key, user_id=uid)
@@ -393,6 +404,8 @@ class ProfileStore:
         每条事实都走 :meth:`note_fact`：一样的合并、冲突的留新的，
         所以重复导入不会攒出一堆重复项；导入来源写进证据，方便回溯。
         """
+        if not self.feature_enabled("contacts"):
+            return {"people": 0, "added": 0, "reason": "通讯录功能已关闭"}
 
         if not self.enabled():
             return {
@@ -468,6 +481,8 @@ class ProfileStore:
         ``replace`` / ``skip``，方便整理日志写清楚发生了什么。
         ``observed_at`` 由已核对的原话提供，补整理时不让旧依据覆盖较新的确认。
         """
+        if not self.feature_enabled("contacts"):
+            return {"ok": False, "reason": "通讯录功能已关闭"}
 
         if not self.enabled():
             return {"ok": False, "action": "skip", "reason": "画像功能关着"}
@@ -565,6 +580,8 @@ class ProfileStore:
 
     def resolve_fact(self, session_id: str, user_id: str, fact_id: int, *, expected: float) -> bool:
         """An explicit human choice can settle a conflict without losing old evidence."""
+        if not self.feature_enabled("contacts"):
+            return False
         key = self.group_key(session_id)
         with self.db.atomic():
             chosen = self.db.get_user_fact(fact_id=fact_id)
@@ -588,6 +605,8 @@ class ProfileStore:
         就全是废话，别的信息全被挤出去。保留置顶的、信息更全的那条，
         其余记成"曾经"——不删，只是不再占位置。
         """
+        if not self.feature_enabled("contacts"):
+            return 0
 
         key, uid = self.group_key(session_id), str(user_id or "")
         if not key or not uid:
@@ -621,6 +640,8 @@ class ProfileStore:
         self, session_id: str, user_id: str, *, now: float | None = None
     ) -> dict[str, Any]:
         """第一次见到他：先挂上默认初始关系（默认"陌生人"）。"""
+        if not self.feature_enabled("relationships"):
+            return {"ok": False, "action": "skip", "reason": "关系功能已关闭"}
 
         name = str(self.config.default_bond or "陌生人")
         bond = self.config.bond_by_name(name)
@@ -666,6 +687,8 @@ class ProfileStore:
         - ``replace``：新的顶掉同槽位的旧关系，旧的转成"曾经"；
         - ``ask``：也记成 ``claimed``，并在画像里留一句"她在犹豫"。
         """
+        if not self.feature_enabled("relationships"):
+            return {"ok": False, "action": "skip", "reason": "关系功能已关闭"}
 
         if not self.enabled():
             return {"ok": False, "action": "skip", "reason": "画像功能关着"}
@@ -746,6 +769,8 @@ class ProfileStore:
         **只往上抬**——好感已经比它高的说明是相处养出来的，一律不动。
         抬起来的那一下会记一条好感变化（来源写"绑上关系"），在通讯录里看得见。
         """
+        if not self.feature_enabled("relationships"):
+            return None
 
         levels = list(getattr(self.config, "levels", None) or [])
         if bond is None or not levels:
@@ -779,6 +804,8 @@ class ProfileStore:
         self, session_id: str, user_id: str, *, bond_id: int, policy: str = ""
     ) -> dict[str, Any]:
         """把她还没认的那条（claimed）认下来：同槽位的关系按策略让位。"""
+        if not self.feature_enabled("relationships"):
+            return {"ok": False, "reason": "关系功能已关闭"}
 
         key, uid = self.group_key(session_id), str(user_id or "")
         row = self.db.get_user_bond(bond_id=int(bond_id))
@@ -957,6 +984,8 @@ class ProfileStore:
         同一人默认 10 分钟内只算一次（连发一屏也只加一次），每天有上限；
         日志只在**当天第一次**写一条，免得日志页被 0.05 刷满。
         """
+        if not self.feature_enabled("relationships"):
+            return 0.0
 
         step = abs(float(getattr(self.config, "presence_affinity", 0.0) or 0.0))
         if not self.enabled() or step <= 0:
@@ -1021,6 +1050,8 @@ class ProfileStore:
 
         加与减各有独立的每日额度：**私聊连着聊、或者被反复 @ 也不会一路涨满**。
         """
+        if not self.feature_enabled("relationships"):
+            return 0.0
 
         amount = float(delta or 0.0)
         if not self.enabled() or not math.isfinite(amount) or abs(amount) < 1e-9:
@@ -1072,6 +1103,8 @@ class ProfileStore:
         每个会话组一天只结算一次（几个群私聊共享一份画像，也只该淡一次）；
         落在"朝 0 靠拢"上，所以负好感也会慢慢被忘掉。
         """
+        if not self.feature_enabled("relationships"):
+            return 0.0
 
         step = abs(float(getattr(self.config, "affinity_decay_per_day", 0.0) or 0.0))
         if not self.enabled() or step <= 0:
@@ -1148,6 +1181,8 @@ class ProfileStore:
 
     def close_bond(self, session_id: str, user_id: str, *, bond_id: int) -> bool:
         """解除一条关系（她甩人 / 绝交）：保留成"曾经"。"""
+        if not self.feature_enabled("relationships"):
+            return False
 
         key, uid = self.group_key(session_id), str(user_id or "")
         row = self.db.get_user_bond(bond_id=int(bond_id))
@@ -1241,6 +1276,8 @@ class ProfileStore:
         log: bool = True,
     ) -> dict[str, Any]:
         """加减好感度：夹在配置的范围里，并记一条变化日志。"""
+        if not self.feature_enabled("relationships"):
+            return {"ok": False, "value": 0.0, "reason": "关系与好感功能已关闭"}
 
         if not self.enabled():
             return {"ok": False, "value": 0.0, "reason": "画像功能关着"}
@@ -1322,6 +1359,8 @@ class ProfileStore:
 
     def set_digest(self, session_id: str, user_id: str, digest: str) -> None:
         """写缩略版画像（睡眠整理生成的，非主要的人注入这一份）。"""
+        if not self.feature_enabled("contacts"):
+            return None
 
         key, uid = self.group_key(session_id), str(user_id or "")
         row = self.db.get_user_profile(group_id=key, user_id=uid)

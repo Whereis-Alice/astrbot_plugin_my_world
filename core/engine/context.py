@@ -61,7 +61,7 @@ class ContextMixin:
         inner = self.prompts._inner_voice(
             state, request.session, dialogue_only=request.task in {"reply", "participation"},
             persona_key=request.life_persona, subjective_only=bool(active_visit(self, request.session)),
-            shared_only=request.task in {"plan", "sleep", "diary"})
+            shared_only=request.task in {"plan", "sleep", "diary"}) if self.feature_enabled("inner_thoughts") else ""
         if inner:
             materials.append(ContextItem("inner:current", "thought",
                 "# 当时的内心活动（主观想法，仅你可见，不直接复述）\n" + inner))
@@ -116,8 +116,11 @@ class ContextMixin:
         self.restore_context_semantics(request)
         if self.world.limits.max_think_memory <= 0:
             return []
-        return self.memory.recall_context(request, node_id=state.node_id, records=rows,
-                                         limit=self.world.limits.max_think_memory)
+        recalled = self.memory.recall_context(request, node_id=state.node_id, records=rows,
+                                             limit=self.world.limits.max_think_memory)
+        if not self.feature_enabled("inner_thoughts"):
+            recalled = [item for item in recalled if item.memory_type != "inner"]
+        return recalled
 
     def context_profiles(self, state, request: ContextRequest) -> str:
         self.restore_context_semantics(request)

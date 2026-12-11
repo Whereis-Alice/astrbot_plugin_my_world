@@ -48,9 +48,12 @@ class TickMixin:
         """推进所有启用会话的世界时钟。返回需要发送的消息。"""
 
         self._last_tick_at = self._now()
-        self.queue_background("weather", self.maybe_refresh_weather)
-        self.queue_background("daily_schedule", self.auto_generate_schedule_scopes)
-        self.queue_background("profile_sync", lambda: self.maybe_sync_profile_weaver(str(getattr(self, "external_data_root", "") or "")))
+        if self.feature_enabled("weather"):
+            self.queue_background("weather", self.maybe_refresh_weather)
+        if self.feature_enabled("schedules") and self.feature_enabled("world_generation"):
+            self.queue_background("daily_schedule", self.auto_generate_schedule_scopes)
+        if self.feature_enabled("contacts"):
+            self.queue_background("profile_sync", lambda: self.maybe_sync_profile_weaver(str(getattr(self, "external_data_root", "") or "")))
         outcomes: list[TickOutcome] = []
         # 同一个她只推一次：组里的几个群 / 私聊共用一份状态，
         # 按会话各推一遍等于她的时间、精力、事件频率乘以会话数。
@@ -101,7 +104,8 @@ class TickMixin:
             finally:
                 CRITICAL_TICK.reset(token)
         # Different characters advance independently; commits for one character stay locked.
-        results = await asyncio.gather(*(advance_one(sid) for sid in self.tick_session_ids()))
+        life_enabled = self.feature_enabled("world") and self.feature_enabled("autonomous_life")
+        results = await asyncio.gather(*(advance_one(sid) for sid in self.tick_session_ids())) if life_enabled else []
         outcomes.extend(row for row in results if row is not None)
         for session_id in [row.session_id for row in outcomes if row.summary.get("sleep_review_due")]:
             self.queue_background("memory:" + self.state_key(session_id), lambda sid=session_id: self.consolidate_session(sid, automatic=True))
@@ -109,7 +113,9 @@ class TickMixin:
             self.queue_background("life_seed:" + self.state_key(session_id), lambda sid=session_id: self.seed_life_matter(sid))
         for session_id in [row.session_id for row in outcomes if row.summary.get("matters_pending")]:
             self.queue_background("matter:" + self.state_key(session_id), lambda sid=session_id: self.advance_life_matters(sid))
-        if not getattr(self, "_schedule_delivery_job", None) or self._schedule_delivery_job.done():
+        if (self.feature_enabled("schedules") and self.feature_enabled("world")
+                and self.feature_enabled("actions")
+                and (not getattr(self, "_schedule_delivery_job", None) or self._schedule_delivery_job.done())):
             schedule_job = asyncio.create_task(self.run_schedules(), name="my_world:schedules")
             self._schedule_model_job = schedule_job
             async def finish_schedules():
@@ -133,15 +139,17 @@ class TickMixin:
                 schedule_rows = []
         else:
             schedule_rows = []
-        for session_id in self.tick_session_ids():
-            self.queue_background("social:" + self.state_key(session_id), lambda sid=session_id: self.maintain_social_learning(sid))
+        if self.feature_enabled("social_learning"):
+            for session_id in self.tick_session_ids():
+                self.queue_background("social:" + self.state_key(session_id), lambda sid=session_id: self.maintain_social_learning(sid))
         for outcome in outcomes:
             await self._deliver(outcome)
         self._record_tick(outcomes)
         # Calendar and diary are maintenance work. Queue them after the core
         # clock and schedule pass so they cannot consume a reply path's scripted
         # model turn or delay the life state itself.
-        self.queue_background("calendar_diary", self.maintain_calendar_diaries)
+        if life_enabled:
+            self.queue_background("calendar_diary", self.maintain_calendar_diaries)
         return [*outcomes, *schedule_rows]
 
     def _queue_life_summary(self, outcome: TickOutcome) -> None:
@@ -197,6 +205,8 @@ class TickMixin:
     @life_work()
     @model_operation("tick", "生活时钟推进")
     async def _tick_session(self, session_id: str) -> TickOutcome | None:
+        if not self.feature_enabled("world") or not self.feature_enabled("autonomous_life"):
+            return None
         outcome = TickOutcome(session_id=session_id)
         # 自主行为默认落在这一组的代表会话；动作续说会临时改成"她当时说话的地方"
         outcome.speech_home = session_id
@@ -946,6 +956,8 @@ class TickMixin:
         动作续说和台词生成都会保留模型实际给出的 inner。
         同一句连着出现就跳过，免得连着几条一模一样的。
         """
+        if not self.feature_enabled("inner_thoughts"):
+            return None
 
         clean = " ".join(str(text or "").split()).strip()[:120]
         if not clean:
@@ -965,12 +977,11 @@ class TickMixin:
         if clean in recent and not decision_id:
             return
         detail = {
-            "env": self._node_name(state.node_id),
-            "state": str(state.state or ""),
-            "mood": str(state.mood or ""),
             "who": str(target or ""),
             "intent": str(intent or ""),
         }
+        if self.feature_enabled("world"):
+            detail.update(env=self._node_name(state.node_id), state=str(state.state or ""), mood=str(state.mood or ""))
         state.add_thought(
             clean,
             source=source,
@@ -987,6 +998,10 @@ class TickMixin:
     async def _remember_action(
         self, state: WorldState, definition: ActionDef, action: dict[str, Any]
     ) -> None:
+        if not self.feature_enabled("memory"):
+            if definition.id == "think":
+                await self._remember_inner_thought(state, str(action.get("content") or ""), source="她想事情")
+            return
         if definition.id == "life_simulation":
             return  # The matter records its scoped, explicitly simulated memory.
         persona_key = str(action.get("persona_key") or self._matter_persona_key(state) or "")

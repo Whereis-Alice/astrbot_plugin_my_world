@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from hashlib import sha256
 from typing import Any
 
@@ -821,6 +821,10 @@ class WorldState:
     def to_payload(self) -> dict[str, Any]:
         return asdict(self)
 
+    def payload_view(self) -> dict[str, Any]:
+        """Borrow nested values while the caller owns this state."""
+        return {info.name: getattr(self, info.name) for info in fields(self)}
+
     def ensure_first_outing_wait_at(self, now: float) -> float:
         """Keep a stable first wait, using only known times in the engine's clock."""
         def known_stamp(value: Any) -> float:
@@ -867,7 +871,7 @@ class WorldState:
                 setattr(state, field_name, rows)
             text = str(getattr(state, legacy_field, "") or "").strip()
             if text and not rows:
-                rows[str(session_id)] = {"text": text, "at": 0.0}
+                setattr(state, field_name, {str(session_id): {"text": text, "at": 0.0}})
         return state
 
     def note_reasoning(self, reasoning: dict[str, Any] | None, *, source: str = "", session_id: str = "", persona_key: str = "") -> None:

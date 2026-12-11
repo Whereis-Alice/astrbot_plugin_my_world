@@ -97,11 +97,11 @@ class BackgroundBudgetLifecycleTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         original_save = self.engine.save_state
 
-        async def save(state):
+        async def save(state, **kwargs):
             if not entered.is_set() and (await self.status())['calls']:
                 entered.set()
                 await release.wait()
-            await original_save(state)
+            return await original_save(state, **kwargs)
 
         self.engine.save_state = save
         task = asyncio.create_task(self.engine.maybe_decide(fixture.SESSION, force=True))

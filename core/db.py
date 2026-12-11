@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from dataclasses import fields, is_dataclass
 import json
 import sqlite3
 import threading
@@ -22,6 +23,14 @@ from .evidence import EVIDENCE_SCHEMA, EvidenceStoreMixin
 from .social_learning import SOCIAL_SCHEMA, SocialStoreMixin
 from .life_memory import LIFE_SQL, LIFE_TYPES, LIFE_SOURCES, SOURCE_SCOPED_SQL, migrate_life_memory
 from .life_journal import JOURNAL_SCHEMA, JournalStoreMixin
+
+
+def _encode_state_value(value: Any) -> dict[str, Any]:
+    """Support nested dataclasses without walking already JSON-compatible data."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {info.name: getattr(value, info.name) for info in fields(value)}
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS world_state (
@@ -482,7 +491,7 @@ class Database(
     def save_state(
         self, session_id: str, payload: dict[str, Any], updated_at: float | None = None
     ) -> None:
-        blob = json.dumps(payload, ensure_ascii=False)
+        blob = json.dumps(payload, ensure_ascii=False, default=_encode_state_value)
         self._execute(
             "INSERT INTO world_state (session_id, payload, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT(session_id) DO UPDATE SET payload = excluded.payload, "

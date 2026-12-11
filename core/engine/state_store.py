@@ -163,10 +163,21 @@ class StateStoreMixin:
                     source="preset",
                 )
 
-    async def save_state(self, state: WorldState) -> None:
+    async def save_state(self, state: WorldState, *, snapshot: bool = False) -> dict[str, Any] | None:
         state.updated_at = time.time()
         state.clamp()
-        await self.db.call("save_state", state.session_id, state.to_payload(), state.updated_at)
+        if not snapshot:
+            # The state owner waits until the SQLite worker finishes, including
+            # on cancellation. JSON can read the existing containers directly.
+            await self.db.call("save_state", state.session_id, state.payload_view(), state.updated_at)
+            return None
+
+        def save_snapshot():
+            payload = state.to_payload()
+            self.db.raw.save_state(state.session_id, payload, state.updated_at)
+            return payload
+
+        return await self.db.run(save_snapshot)
 
     @contextlib.asynccontextmanager
     @session_scoped

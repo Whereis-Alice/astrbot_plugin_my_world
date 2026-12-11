@@ -245,6 +245,8 @@ class EventFlowMixin:
         ``thread_id`` 只给编辑器上的「立即推进一幕」用：那一次只推这一条，
         不能顺手把别的到点线索也演了。
         """
+        if not self.feature_enabled("events"):
+            return None
 
         if self._home_event_visit_pause_reason(state):
             return False
@@ -510,6 +512,8 @@ class EventFlowMixin:
         self, state: WorldState, node: NodeDef | None, outcome: TickOutcome, now: float
     ) -> None:
         """等待中的求助：活跃 →（轻提醒）轻等待 →（超时）自己收尾。"""
+        if not self.feature_enabled("events"):
+            return None
 
         if self._home_event_visit_pause_reason(state):
             return
@@ -620,6 +624,8 @@ class EventFlowMixin:
 
     async def _consume_help_reply(self, ctx: MessageContext) -> ReplyOutcome | None:
         """她正在等协助时，群友的回应先给事件线看一眼：能消化就消化，否则照常回复。"""
+        if not self.feature_enabled("events"):
+            return None
 
         if self.llm is None:
             return None

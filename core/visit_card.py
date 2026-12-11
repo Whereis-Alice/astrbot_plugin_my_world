@@ -142,6 +142,9 @@ def unfinished_theater_status(visit: dict) -> str:
     actors = (visit.get("host_id"), visit.get("guest_id"))
     if not all(isinstance(actor, str) and actor for actor in actors) or actors[0] == actors[1]:
         return ""
+    turns = visit.get("turns")
+    if isinstance(turns, dict) and all(type(turns.get(actor)) is int for actor in actors):
+        return "相见到时 · 话还没接上" if any(turns[actor] == 0 for actor in actors) else ""
     farewells = _theater_farewell_rows(visit)
     speakers = {row["actor_id"] for row in visit.get("log") or ()
                 if isinstance(row, dict) and row.get("kind") == "say" and row.get("actor_id") in actors

@@ -29,11 +29,7 @@ def load_plugin_module():
     """把插件目录当作包加载，这样 main.py 里的相对导入才能生效。"""
 
     if "mw_plugin_under_test" in sys.modules:
-        module = sys.modules["mw_plugin_under_test"]
-        # API tests may have loaded this shared package first. These tests still
-        # exercise the legacy takeover path regardless of collection order.
-        module.DEFAULT_REPLY_MODE = "takeover"
-        return module
+        return sys.modules["mw_plugin_under_test"]
     spec = importlib.util.spec_from_file_location(
         "mw_plugin_under_test",
         os.path.join(PLUGIN_DIR, "main.py"),
@@ -43,9 +39,8 @@ def load_plugin_module():
     module = importlib.util.module_from_spec(spec)
     sys.modules["mw_plugin_under_test"] = module
     spec.loader.exec_module(module)
-    # 这个文件覆盖的是**旧版接管路径**（自己调模型、自己发）。
+    # 本文件的旧版接管用例通过配置明确选择 takeover，不改插件默认模式。
     # 默认的注入式接管在 test_dialogue_inject.py 里单独测。
-    module.DEFAULT_REPLY_MODE = "takeover"
     return module
 
 
@@ -142,7 +137,7 @@ class TestMainImport(unittest.TestCase):
     def _plugin(self):
         return self.module.MyWorldPlugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
 
     def test_plugin_class_is_registered(self):
@@ -180,6 +175,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         config = self.module.AstrBotConfig(
             {
+                "reply_mode": "takeover",
                 "enabled": True,
                 "web_enabled": True,
                 "tick_interval": 60,
@@ -200,7 +196,7 @@ class TestMainImport(unittest.TestCase):
 
         plugin = self.module.MyWorldPlugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         _install_reply_hook_stubs()
         original_plain = self.module.Plain
@@ -242,7 +238,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         instance = plugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         outcome = TickOutcome(session_id="aiocqhttp:GroupMessage:1001")
         outcome.add_debug("🔧 调用「web_search」")
@@ -434,7 +430,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -471,7 +467,7 @@ class TestMainImport(unittest.TestCase):
         plugin = self.module.MyWorldPlugin
         instance = plugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         calls: list[tuple[str, dict]] = []
 
@@ -506,7 +502,7 @@ class TestMainImport(unittest.TestCase):
         plugin = self.module.MyWorldPlugin
         instance = plugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
 
         class _Ev:
@@ -537,7 +533,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1001"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -576,7 +572,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1002"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -614,7 +610,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         calls: list[str] = []
 
@@ -641,7 +637,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         messenger = plugin.messenger
         self.assertTrue(asyncio.run(messenger.send_text("s1", ["你好"])))
@@ -654,7 +650,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         fallbacks: list[str] = []
 
@@ -680,7 +676,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         event = _QuoteEvent("在吗")
 
@@ -895,7 +891,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         event = _QuoteEvent("给我画张图")
 
@@ -1082,7 +1078,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         messenger = self.module.AstrBotMessenger(plugin)
         ok = asyncio.run(messenger.send_text("aiocqhttp:GroupMessage:1", ["第一句", "第二句"]))
@@ -1102,7 +1098,7 @@ class TestMainImport(unittest.TestCase):
     def test_selected_reply_only_prefixes_first_segment_and_stays_task_local(self):
         policy = importlib.import_module(self.module.__package__ + ".core.speech_policy")
         context = self.module.Context()
-        plugin = self.module.MyWorldPlugin(context, self.module.AstrBotConfig({"enabled": True}))
+        plugin = self.module.MyWorldPlugin(context, self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True}))
         self.addCleanup(plugin.db.raw.close)
         plugin.typing_delay_for = lambda text: 0
         received = []
@@ -1148,7 +1144,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         manager = context.get_llm_tool_manager()
         manager.func_list = [tool]
@@ -1232,7 +1228,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         manager = context.get_llm_tool_manager()
         manager.func_list = [_PluginTool()]
@@ -1264,7 +1260,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -1290,7 +1286,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -1323,7 +1319,7 @@ class TestMainImport(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         session = "aiocqhttp:GroupMessage:1"
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -1367,7 +1363,7 @@ class TestMainImport(unittest.TestCase):
         plugin = self.module.MyWorldPlugin(
             context,
             self.module.AstrBotConfig(
-                {"enabled": True, "tick_interval": 60, **config}
+                {"reply_mode": "takeover", "enabled": True, "tick_interval": 60, **config}
             ),
         )
         plugin.store.add_session(session, session_type="group", platform="aiocqhttp")
@@ -2869,7 +2865,7 @@ class TestExtensionScopes(unittest.TestCase):
         plugin = module.MyWorldPlugin(
             context,
             module.AstrBotConfig(
-                {"enabled": True, "web_enabled": True, "tick_interval": 60}
+                {"reply_mode": "takeover", "enabled": True, "web_enabled": True, "tick_interval": 60}
             ),
         )
         try:
@@ -3261,7 +3257,7 @@ class TestCommandEventBorrowing(unittest.TestCase):
 
         plugin = self.module.MyWorldPlugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         for item in sessions:
             plugin.store.add_session(
@@ -4117,7 +4113,7 @@ class TestPersonaSource(unittest.TestCase):
     def _plugin_with_persona(self, text: str = "AstrBot 里那份人设"):
         plugin = self.module.MyWorldPlugin(
             self.module.Context(),
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         self.addCleanup(plugin.db.raw.close)
 
@@ -4208,7 +4204,7 @@ class TestActionPurgeCommand(unittest.TestCase):
         context = self.module.Context()
         plugin = self.module.MyWorldPlugin(
             context,
-            self.module.AstrBotConfig({"enabled": True, "tick_interval": 60}),
+            self.module.AstrBotConfig({"reply_mode": "takeover", "enabled": True, "tick_interval": 60}),
         )
         plugin.store.add_session(
             "aiocqhttp:GroupMessage:1", session_type="group", platform="aiocqhttp"

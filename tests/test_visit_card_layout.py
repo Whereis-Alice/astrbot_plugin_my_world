@@ -252,6 +252,22 @@ def test_short_play_closure_distinguishes_interruption_and_unanswered_opening(st
         row["text"] for row in say if row["actor_id"] != "unknown"]
 
 
+def test_arrival_reply_recorded_after_arrival_does_not_count_as_a_play_turn():
+    host, guest = "home:alice", "away:leaf"
+    arrived = 1793657400
+    source = visit([
+        {"seq": 1, "actor_id": guest, "kind": "invitation", "at": arrived - 40, "text": "能过来吗？"},
+        {"seq": 2, "actor_id": host, "kind": "say", "at": arrived + .01, "text": "进来吧。"},
+        {"seq": 3, "actor_id": guest, "kind": "say", "at": arrived + 80, "text": "齿轮停在这儿了。"},
+    ], theater_version=1, host_id=host, guest_id=guest, turns={host: 0, guest: 1},
+        local={"id": host, "actor_id": "alice", "name": "爱丽丝"},
+        remote={"id": guest, "actor_id": "leaf", "name": "莉耶芙"},
+        arrived_at=arrived, ended_at=arrived + 1800, end_reason="这回先到这里")
+    card = build_visit_card_pages(source, compact=True)[0]
+    assert card["status"] == "相见到时 · 话还没接上"
+    assert "进来吧。" in render_visit_card_html(card)
+
+
 def test_finished_edition_preserves_invitation_choice_reply_and_actual_result():
     lines = [
         ("away:alice", "invitation", "我带了蜜红豆，能去找你吗？"),

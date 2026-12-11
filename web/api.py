@@ -21,6 +21,7 @@ from quart import Response
 
 from ..adapters.llm import AstrBotLLM
 from ..core.config_store import HISTORY_KEEP
+from ..core.plugin_config import feature_options
 from ..core.defaults import (
     CORE_BUILTIN_ACTIONS,
     DEFAULT_CAPTION_PROMPT,
@@ -103,6 +104,17 @@ class WebApiMixin(LifeApiMixin):
                 if scope and self.engine.session_config(scope) is None:
                     return error_response("配置会话不存在，请重新选择")
                 endpoint = path.split(f"/{plugin_id}/", 1)[-1]
+                feature = ""
+                if method == "POST":
+                    if endpoint.startswith("generate/"):
+                        feature = "world_generation"
+                    elif endpoint.startswith("life/"):
+                        feature = "autonomous_life"
+                    elif endpoint in {"profile/affinity", "profile/bond", "profile/grudge"} or endpoint.startswith("relationships"):
+                        feature = "relationships"
+                    checker = getattr(self, "feature_enabled", None)
+                    if feature and callable(checker) and not checker(feature):
+                        return error_response("此功能已在 AstrBot 插件配置的功能开关中关闭", status_code=403)
                 if endpoint.startswith("relationships"):
                     scope = ""
                 if scope and method == "POST" and endpoint in {
@@ -2287,10 +2299,11 @@ class WebApiMixin(LifeApiMixin):
         # 但文件里和前端读的都是 from——按字段名 dump 会让地图连线整个消失。
         world = self._world_payload()
         schedules = self.store.raw_schedules()
-        if self.engine.schedules is not None:
+        configured_schedules = self.engine._scoped_runtime().get("configured_schedules", self.engine.schedules)
+        if configured_schedules is not None:
             schedules = {
                 **schedules,
-                **self.engine.schedules.model_dump(mode="json", by_alias=True),
+                **configured_schedules.model_dump(mode="json", by_alias=True),
             }
         sessions = self.store.raw_sessions()
         if self.engine.sessions is not None:
@@ -2318,6 +2331,7 @@ class WebApiMixin(LifeApiMixin):
         return json_response(
             {
                 "world": world,
+                "features": feature_options(self.config),
                 "schedules": schedules,
                 "sessions": sessions,
                 "inactive_session_adapters": [
@@ -2344,8 +2358,8 @@ class WebApiMixin(LifeApiMixin):
                 "scope": self.engine.config_scope_id,
                 "scope_blocks": list(getattr(self.engine.session_config(self.engine.config_scope_id), "config_overrides", {}) or {}),
                 **({"global_config": {
-                    "world": self.engine._base_runtime["world"].model_dump(mode="json", by_alias=True),
-                    "schedules": self.engine._base_runtime["schedules"].model_dump(mode="json"),
+                    "world": self.engine._base_runtime.get("configured_world", self.engine._base_runtime["world"]).model_dump(mode="json", by_alias=True),
+                    "schedules": self.engine._base_runtime.get("configured_schedules", self.engine._base_runtime["schedules"]).model_dump(mode="json"),
                 }} if self.engine.config_scope_id or _query_int("compact") != 1 else {}),
                 "scope_owners": {
                     item.session_id: self.engine.main_session(item.session_id)
@@ -2947,7 +2961,7 @@ class WebApiMixin(LifeApiMixin):
             normalize_edge_keys(
                 {
                     **self.store.raw_world(),
-                    **self.engine.world.model_dump(mode="json", by_alias=True),
+                    **self.engine._scoped_runtime().get("configured_world", self.engine.world).model_dump(mode="json", by_alias=True),
                 }
             )
         )
@@ -3167,6 +3181,19 @@ class WebApiMixin(LifeApiMixin):
         action = str(payload.get("action", "") or "")
         if not action:
             return error_response("缺少 action")
+        modules = {
+            "refresh_weather": ("weather",),
+            "run_schedule": ("world", "actions", "schedules"),
+            "event": ("events",), "advance_event": ("events",), "close_event": ("events",),
+            "decide": ("proactive_chat",), "tick": ("world", "autonomous_life"),
+            "wake": ("autonomous_life",), "interrupt": ("autonomous_life",),
+            "set_nickname": ("nickname_sync",), "lock_nickname": ("nickname_sync",),
+            "unlock_nickname": ("nickname_sync",), "reset_nickname": ("nickname_sync",),
+            "refresh_nickname": ("nickname_sync",), "nickname": ("nickname_sync",),
+        }
+        checker = getattr(self, "feature_enabled", None)
+        if callable(checker) and any(not checker(name) for name in modules.get(action, ("world",))):
+            return error_response("此功能已在 AstrBot 插件配置的功能开关中关闭", status_code=403)
         if action == "refresh_weather":
             # 天气本身不分会话，但「查天气」配成指令型时要借一条真实消息当上下文，
             # 所以前端选中的那条会话优先，没带就按白名单第一条

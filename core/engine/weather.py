@@ -243,6 +243,8 @@ class WeatherMixin:
         ``session_id`` 是编辑器里选中的那条会话：指令型动作要借它的消息当上下文。
         返回一句说明（编辑器直接弹给用户看，免得"点了没反应"）；空串表示成功。
         """
+        if not self.feature_enabled("weather"):
+            return None
 
         config = self.world.weather
         if not bool(getattr(config, "enabled", True)) and not force:

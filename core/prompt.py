@@ -963,7 +963,7 @@ class PromptBuilder:
             if line:
                 lines.append(line)
         event_text = "\n".join(lines[-5:]) or "（没什么特别的事）"
-        thought_text = self._inner_voice(state, persona_key=life_persona_key, subjective_only=bool(world_visit))
+        thought_text = self._inner_voice(state, persona_key=life_persona_key, subjective_only=bool(world_visit)) if self.world.reasoning_enabled else ""
 
         blocks = [
             "# 你的状态\n"
@@ -2827,7 +2827,7 @@ class PromptBuilder:
         now = self._now()
         sid = current_session or state.session_id
         inner = self._inner_voice(state, sid, dialogue_only=True, persona_key=persona_key,
-                                  subjective_only=bool(world_visit))
+                                  subjective_only=bool(world_visit)) if self.world.reasoning_enabled else ""
         if inner:
             runtime += "\n\n# 本会话留下的内心活动（只供当前交谈参考，不直接复述）\n" + inner
         feelings = feeling_context(state, sid, now.timestamp() if now else 0, persona_key=persona_key)

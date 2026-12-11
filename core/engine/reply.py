@@ -1011,8 +1011,9 @@ class ReplyMixin:
         async with self.session_state(ctx.session_id) as state:
             echo_marker = await self._event_marker(state)
             node = self.node(state.node_id) or self.node(self.default_node_id())
-            state.note_reasoning(parsed.reasoning, source="reply", session_id=ctx.session_id,
-                                 persona_key=self._matter_persona_key(state) or "")
+            if self.feature_enabled("inner_thoughts"):
+                state.note_reasoning(parsed.reasoning, source="reply", session_id=ctx.session_id,
+                                     persona_key=self._matter_persona_key(state) or "")
             # 被吵醒的迷糊窗口里只准说话：不然她一边"半睡半醒"一边出门逛街，看着很假
             if self._startled_active(state):
                 allowed = {"say", "think"}

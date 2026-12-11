@@ -20,6 +20,59 @@ from .util import _clip_text
 
 
 class TurnMixin:
+    async def _reflect_compact_turn(self, session_id: str, *, user_id: str, user_name: str,
+                                   user_text: str, reply_text: str, persona_id: str,
+                                   interaction_entries: list[dict[str, Any]] | None,
+                                   observed_at: float, persona_basis: str = "") -> dict[str, Any] | None:
+        """Record dialogue thoughts and evidenced relationships without simulating a world."""
+        from hashlib import sha256
+        from ..interaction import INTERACTION_GUIDANCE
+        world, state_key = self.world, self.state_key(session_id)
+        configured_persona = await self._persona_text(session_id)
+        persona = persona_basis or configured_persona
+        persona_key = sha256(persona.encode("utf-8")).hexdigest()[:24]
+        sources = self.interaction_sources(session_id, user_id, user_text, interaction_entries)
+        shape: dict[str, Any] = {"actions": []}
+        if self.feature_enabled("inner_thoughts"):
+            shape["reasoning"] = {"inner": "第一人称心里想的一两句话，30字以内", "who": user_name, "intent": ""}
+        if self.feature_enabled("relationships"):
+            shape.update(interaction=None, addressing="me")
+        system = ("你是角色的对话复盘器，只根据真实对话记录已开启的字段，保持角色的人设。"
+                  "只输出JSON；不要生成地点、生活、虚拟动作或后续计划。\n"
+                  + json.dumps(shape, ensure_ascii=False))
+        if self.feature_enabled("relationships"):
+            system += "\n" + INTERACTION_GUIDANCE
+        prompt = "# 角色人设\n" + persona + "\n# 对方\n" + user_name + "：" + user_text + "\n# 实际回复\n" + reply_text
+        if self.feature_enabled("relationships"):
+            prompt += self.interaction_evidence_prompt(session_id, user_id, sources)
+        payload = extract_json_object(await self._ask_judge(session_id, system, prompt) or "")
+        if payload is None:
+            return None
+        payload["actions"] = []
+        parsed = parse_action_payload(json.dumps(payload, ensure_ascii=False), available_actions=set(),
+                                      max_actions=0, max_messages=0)
+        if self.world is not world or not self.is_enabled(session_id) or self.state_key(session_id) != state_key:
+            return None
+        async with self.session_state(session_id) as state:
+            if await self._persona_text(session_id) != configured_persona or self.world is not world:
+                return None
+            reasoning = dict(parsed.reasoning or {}) if self.feature_enabled("inner_thoughts") else {}
+            if reasoning:
+                await self._remember_inner_thought(state, reasoning.get("inner", ""), source="聊完一轮",
+                    target=user_name or user_id, quote=user_text, reply=reply_text,
+                    intent=reasoning.get("intent", ""), dialogue_session=session_id, persona_key=persona_key)
+            interaction = self.judge_turn_interaction(session_id, user_id, sources, parsed.interaction,
+                addressing=parsed.addressing or ("me" if private_recipient(session_id) else ""))
+            reflection = {"at": self._now(), "sent_at": observed_at, "user": user_name or user_id,
+                          "user_text": _clip_text(user_text, 160), "reply": _clip_text(reply_text, 300),
+                          "reasoning": reasoning, "affinity_delta": interaction.affinity_delta,
+                          "tone": "normal", "notes": [], "compact": True}
+            if float((state.last_reflection or {}).get("sent_at") or 0) <= observed_at:
+                state.last_reflection = reflection
+            state.reflection_log = [*state.reflection_log, reflection][-30:]
+            await self._log_event(state, "reflection", reflection, persona_id=persona_id, place=session_id)
+            return reflection
+
     # ---------------- 注入模式：回合收尾与复盘 ----------------
 
     async def record_self_reply(
@@ -77,9 +130,15 @@ class TurnMixin:
         调试页与日志页可以直接看她的"状态和心思"。
         """
 
-        if not self.is_enabled(session_id):
+        if (not self.is_enabled(session_id)
+                or not any(self.feature_enabled(name) for name in ("inner_thoughts", "relationships", "social_learning"))):
             return None
         observed_at = self._now() if sent_at is None else sent_at
+        if not self.feature_enabled("world"):
+            return await self._reflect_compact_turn(session_id, user_id=user_id, user_name=user_name,
+                user_text=user_text, reply_text=reply_text, persona_id=persona_id,
+                interaction_entries=interaction_entries, observed_at=observed_at,
+                persona_basis=str((scene_snapshot or {}).get("persona_text") or ""))
         world = self.world
         state_key = self.state_key(session_id)
         sources = self.interaction_sources(session_id, str(user_id or ""), user_text, interaction_entries)
@@ -157,6 +216,12 @@ class TurnMixin:
             max_messages=0,
             json_fields=self.extensions.json_fields(),
         )
+        if not self.feature_enabled("inner_thoughts"):
+            parsed.reasoning = {}
+        if not self.feature_enabled("relationships"):
+            parsed.interaction = None
+            parsed.grudge = None
+            parsed.forgive = None
         notes: list[str] = []
         if self.world is not world or self.state_key(session_id) != state_key or not self.is_enabled(session_id):
             return None
@@ -168,7 +233,7 @@ class TurnMixin:
                 return None
             latest = state.last_reflection or {}
             is_latest = float(latest.get("sent_at") or 0) <= observed_at
-            if parsed.reasoning and is_latest:
+            if parsed.reasoning and is_latest and self.feature_enabled("inner_thoughts"):
                 state.note_reasoning(parsed.reasoning, source="reflect", session_id=session_id,
                                      persona_key=self._matter_persona_key(state) or "")
             # 复盘里那句「心里冒出来的一两句」也存下来：这样每聊一轮，
@@ -228,7 +293,7 @@ class TurnMixin:
                 "user": str(user_name or user_id or ""),
                 "user_text": _clip_text(user_text, 160),
                 "reply": _clip_text(reply_text, 300),
-                "provider_reasoning": _clip_text(reasoning_text, 600),
+                "provider_reasoning": _clip_text(reasoning_text, 600) if self.feature_enabled("inner_thoughts") else "",
                 "reasoning": dict(parsed.reasoning or {}),
                 "chat_note": str(parsed.chat_note or ""),
                 "tone": tone,
@@ -248,7 +313,8 @@ class TurnMixin:
             }
             if is_latest:
                 state.last_reflection = reflection
-            self.learn_vocabulary(session_id, payload.get("vocabulary") if isinstance(payload.get("vocabulary"), list) else [], sources)
+            if self.feature_enabled("social_learning"):
+                self.learn_vocabulary(session_id, payload.get("vocabulary") if isinstance(payload.get("vocabulary"), list) else [], sources)
             log = [
                 dict(item)
                 for item in (getattr(state, "reflection_log", []) or [])

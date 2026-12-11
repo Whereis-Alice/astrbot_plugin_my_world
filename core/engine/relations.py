@@ -72,6 +72,8 @@ class RelationsMixin(EmotionRecordsMixin):
         同时最多 ``grudge_max`` 笔——不然她会变成一个天天记仇的人。
         ``force``：编辑器里手动加的（不走"每天最多一笔"那道闸）。
         """
+        if not self.feature_enabled("relationships"):
+            return None
 
         config = self.world.profile
         if not bool(getattr(config, "grudge_enabled", True)):
@@ -128,6 +130,8 @@ class RelationsMixin(EmotionRecordsMixin):
     def resolve_grudge(self, state: WorldState, *, user_id: str = "", session_id: str = "",
                        expected: dict | None = None) -> bool:
         """这笔账算了：他道歉 / 补上 / 解释清楚了。返回有没有真的划掉一笔。"""
+        if not self.feature_enabled("relationships"):
+            return False
 
         uid = str(user_id or "")
         record = self.grudge_for(state, uid, session_id=session_id)
@@ -156,6 +160,8 @@ class RelationsMixin(EmotionRecordsMixin):
     def resolve_turn_grudge(self, state: WorldState, ctx: MessageContext, judgment: ForgivenessJudgment | None,
                             sources: list[dict], *, addressing: str, expected: dict | None, observed_at: float) -> bool:
         """A repair belongs to one visible incident and one new direct message."""
+        if not self.feature_enabled("relationships"):
+            return False
         if not judgment or not expected or expected.get("kind") != "grudge" or judgment.record_id != expected["id"]:
             return False
         source = interaction_source(judgment, sources, ctx.session_id, ctx.user_id, addressing)

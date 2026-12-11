@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import time
+from dataclasses import replace
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,8 @@ from .core.constants import (
 )
 from .core.config_scope import session_scoped
 from .core.config_store import ConfigStore
+from .core.features import FeatureFlags
+from .core.plugin_config import PluginConfigView, migrate_plugin_config
 from .core.db import AsyncDatabase
 from .core.data_migration import copy_database_snapshot
 from .core.engine import (
@@ -107,7 +110,6 @@ from .core.messages import (
 from .core.models import pronoun_for
 from .core.nickname import compute_nickname
 from .core.plugin_compat import profile_weaver_active
-from .core.group_card_presence import group_card_baseline, group_card_override
 from .core.profile_weaver_service import ProfileWeaverService
 from .core.prompt import clip_line, prompt_section_index, readable_caption
 from .core.request_context import (
@@ -124,6 +126,8 @@ from .adapters.commands import AstrBotCommands
 from .adapters.llm import AstrBotLLM
 from .adapters.embedding import AstrBotEmbedding
 from .adapters.reflection import ReflectionMixin
+from .adapters.feature_hooks import FeatureHooksMixin
+from .adapters.world_clock import WorldClockMixin
 from .adapters.quote_context import quoted_message_note
 from .core.model_call_runtime import observe_native_response
 from .core.model_calls import call_context, model_context, model_operation
@@ -322,18 +326,13 @@ def _extra_components(chain: Any, *, skip_plain: bool = True) -> list[Any]:
     "给 Bot 一个私有空间、动作、日程、场景记忆和工具能力，让 ta 像住在群里一样生活。",
     PLUGIN_VERSION,
 )
-class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, ParticipationHooksMixin, Star):
-    async def get_group_card_override(self, session_id: str) -> dict[str, str] | None:
-        """Expose confirmed temporary presence to cooperating card plugins."""
-        return await group_card_override(self, session_id)
-
-    async def get_group_card_baseline(self, session_id: str, card: str) -> str | None:
-        """Recover a proven old World suffix during another card plugin's takeover."""
-        return await group_card_baseline(self, session_id, card)
-
+class MyWorldPlugin(WorldClockMixin, FeatureHooksMixin, ProfileCommandsMixin, WebApiMixin, ReflectionMixin, ParticipationHooksMixin, Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
         super().__init__(context, config)
+        migrate_plugin_config(config)
+        config = PluginConfigView(config)
         self.config = config
+        self.features = FeatureFlags.from_mapping(config.get("features", {}))
         self.embedding = AstrBotEmbedding(self)
 
         self.enabled = _cfg_bool(config.get("enabled"), True)
@@ -372,7 +371,7 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         # （所有会话都能看到）。工具本来就多的用户可以把它们摘掉，保持工具列表干净。
         self.expose_schedule_tools = _cfg_bool(
             config.get("expose_schedule_tools"), True
-        )
+        ) and self.feature_enabled("schedules")
         # 从原插件换过来的人不用手动搬数据：新目录是空的就把原目录整份复制过来
         self.migrate_from_original = _cfg_bool(
             config.get("migrate_from_original"), True
@@ -447,8 +446,12 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             extensions=self.extension_host,
         )
         self.engine.profile_weaver_service = self.profile_weaver_service
+        self.engine.features = self.features
+        self.engine.reload_config()
         self.engine.media = self.proactive_media
-        self.visits = VisitService(self.db, VisitConfig.from_mapping(config), VisitActorPort(self))
+        visit_config = VisitConfig.from_mapping(config)
+        self.visits = VisitService(self.db, replace(visit_config,
+            enabled=visit_config.enabled and self.feature_enabled("world_visits")), VisitActorPort(self))
         self.engine.visits = self.visits
         self.engine.visits_card = AstrBotLLM(
             self, role="utility", sampling=self.sampling_params(), provider_slot="visits_card")
@@ -494,10 +497,11 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             self.logger.info("[my_world] 插件已禁用（enabled=false）")
             return
         self._sync_schedule_tools()
-        await self.visits.start()
-        if not getattr(self, "_owned_visit_tools", None):
+        if self.visits.config.enabled:
+            await self.visits.start()
+        if self.visits.config.enabled and not getattr(self, "_owned_visit_tools", None):
             register_visit_tools(self)
-        if self._tick_task is None or self._tick_task.done():
+        if self.features.background_enabled and (self._tick_task is None or self._tick_task.done()):
             self._tick_task = asyncio.create_task(self._tick_loop())
         self.logger.info(
             f"[my_world] 世界时钟已启动：每 {self.tick_interval} 秒 1 tick，"
@@ -517,7 +521,10 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         打开（默认）时保持原样，什么都不做。
         """
 
-        if self.expose_schedule_tools:
+        names = ([] if self.expose_schedule_tools else list(SCHEDULE_TOOL_NAMES))
+        if not self.feature_enabled("memory"):
+            names.append("mw_memory_lookup")
+        if not names:
             return
         try:
             manager = self.context.get_llm_tool_manager()
@@ -526,13 +533,13 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         remover = getattr(manager, "remove_func", None)
         if not callable(remover):
             return
-        for name in SCHEDULE_TOOL_NAMES:
+        for name in names:
             try:
                 remover(name)
             except Exception:
                 continue
         self.logger.info(
-            "[my_world] 已按配置隐藏日程工具（" + "、".join(SCHEDULE_TOOL_NAMES) + "）"
+            "[my_world] 已按配置隐藏功能工具（" + "、".join(names) + "）"
         )
 
     def turn_provider_override(self, session_id: str) -> str:
@@ -631,41 +638,7 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
 
         return bool(getattr(self, "_retired", False))
 
-    async def _tick_visits(self) -> None:
-        from .core.visit_chat_bridge import reconcile_visit_chat
-        await reconcile_visit_chat(self.engine)
-        await self.visits.tick()
 
-    async def _tick_loop(self) -> None:
-        # 固定节拍：按「上一次唤醒 + 间隔」推算下一次唤醒，而不是跑完再睡 60 秒。
-        # 后者会被每轮 tick 自身的耗时（调模型可能要好几秒）一直往后推，
-        # 攒着攒着就整分钟跳过去，那一分钟到点的日程永远等不到。
-        loop = asyncio.get_running_loop()
-        next_at = loop.time() + self.tick_interval
-        while True:
-            try:
-                await asyncio.sleep(max(0.5, next_at - loop.time()))
-                next_at += self.tick_interval
-                now = loop.time()
-                if next_at < now:
-                    # 落后太多（宿主机卡顿 / 长时间睡眠）就重新对齐，别追赶
-                    next_at = now + self.tick_interval
-                if self.visits.config.enabled:
-                    await self.visits.close_due_scenes()
-                await self.engine.tick()
-                if self.visits.config.enabled:
-                    self.engine.queue_background("world_visits", self._tick_visits)
-                # tick 的逐拍明细不再写后台日志（翻起来全是「t=1902 node=…」），
-                # 只留在引擎的内存环里，编辑器「运行记录」页读它。
-                # 一个会话组只催一次决策：按"会话"逐个催的话，同一个她会被催好几遍，
-                # 而且第二次很可能挂在别的会话名下决定（落点就跟着跑了）
-                for session_id in self.engine.tick_session_ids():
-                    self.engine.queue_background("decision:" + self.engine.state_key(session_id),
-                                                 lambda sid=session_id: self.engine.maybe_decide(sid))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self.logger.warning(f"[my_world] 世界时钟出错：{exc}")
 
     # ================= 事件记录 =================
 
@@ -1305,6 +1278,9 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         session_id = event.unified_msg_origin
         if not self.engine.is_enabled(session_id):
             return
+        if not self.feature_enabled("world"):
+            await self._prepare_compact_reply(event, req)
+            return
         self._remember_event(event)
         if event.get_sender_id() and event.get_sender_id() == event.get_self_id():
             return
@@ -1724,9 +1700,11 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         这里**不改内容、不改结果**：正文由原生管线发送，工具循环也早就跑完了。
         """
 
-        if (self.retired or self.in_self_initiated_call() or response is None
+        if (not self.enabled or self.retired or self.in_self_initiated_call() or response is None
                 or getattr(response, "is_chunk", False)
                 or bool(getattr(event, "_profileweaver_auto_extract_running", False))):
+            return
+        if not self.engine.is_enabled(event.unified_msg_origin):
             return
         if getattr(response, "role", "") == "err":
             turn = event.get_extra(MW_TURN_EXTRA, None)
@@ -1741,6 +1719,7 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         service = getattr(self, "profile_weaver_service", None)
         if (
             service is not None
+            and self.feature_enabled("profile_extraction")
             and not profile_weaver_active(self.context, event)
             and not bool(getattr(event, "_profileweaver_llm_tool_used", False))
             and not bool(getattr(event, "_profileweaver_auto_extract_running", False))
@@ -2316,7 +2295,7 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         既不浪费它那次判断，也不会把睡着的她拖进对话。
         """
 
-        if not self.enabled:
+        if not self.enabled or not self.feature_enabled("world") or not self.feature_enabled("autonomous_life"):
             return
         if self.in_self_initiated_call():
             return
@@ -2379,6 +2358,9 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             return
         if _is_command_event(event):
             # 指令不进她的上下文：不登记待回、不留档、不进记忆，也不该由她回话
+            return
+        if not self.feature_enabled("world"):
+            await self._note_compact_presence(event)
             return
         if event.get_extra("helper_tools_wake_block_llm_request", False):
             # Explicit helper_tools suppression must not be bypassed later by
@@ -2458,6 +2440,10 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         args = _command_args(event)
         action = args[0].lower() if args else "help"
         rest = args[1:]
+        feature = self._command_feature(action)
+        if feature and not self.feature_enabled(feature):
+            yield event.plain_result("此功能已在小世界功能开关中关闭。")
+            return
 
         if action in ("help", "帮助", "?"):
             yield event.plain_result(_help_text(self._pronoun()))
@@ -2986,8 +2972,9 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             topic(string): 要查的话题；留空返回最近相关的记忆。
         """
         session_id = event.unified_msg_origin
-        if not self.engine.is_enabled(session_id):
-            return "这个会话尚未启用小世界。"
+        denied = self._feature_tool_error(event, "memory")
+        if denied:
+            return denied
         sender = getattr(event, "get_sender_id", None)
         focus_user = str(sender() or "") if callable(sender) else ""
         with self.engine.config_scope(session_id):
@@ -3015,7 +3002,11 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
         没有参数，直接调用。
         """
 
-        return self.engine.schedule_text()
+        denied = self._feature_tool_error(event, "schedules")
+        if denied:
+            return denied
+        with self.engine.config_scope(event.unified_msg_origin):
+            return self.engine.schedule_text()
 
     @filter.llm_tool(name="mw_schedule_add")
     async def tool_schedule_add(
@@ -3033,6 +3024,9 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             days(string): 星期，用逗号分隔，可选 mon,tue,wed,thu,fri,sat,sun；留空表示每天
         """
 
+        denied = self._feature_tool_error(event, "schedules")
+        if denied:
+            return denied
         chain: list[dict[str, Any]] = []
         for raw in str(actions or "").replace("，", ",").split(">"):
             part = raw.strip()
@@ -3045,14 +3039,13 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             if node:
                 step["target_node"] = node
             chain.append(step)
-        ok, note = await self.engine.schedule_add(
-            {
+        with self.engine.config_scope(event.unified_msg_origin):
+            ok, note = await self.engine.schedule_add({
                 "time": time,
                 "days": [day.strip() for day in str(days or "").replace("，", ",").split(",") if day.strip()],
                 "action_chain": chain,
                 "auto_travel": True,
-            }
-        )
+            })
         return note
 
     @filter.llm_tool(name="mw_schedule_remove")
@@ -3071,9 +3064,13 @@ class MyWorldPlugin(ProfileCommandsMixin, WebApiMixin, ReflectionMixin, Particip
             keyword(string): 按里面出现的动作名匹配，例如 新闻
         """
 
-        ok, note = await self.engine.schedule_remove(
-            {"id": schedule_id, "time": time, "keyword": keyword}
-        )
+        denied = self._feature_tool_error(event, "schedules")
+        if denied:
+            return denied
+        with self.engine.config_scope(event.unified_msg_origin):
+            ok, note = await self.engine.schedule_remove(
+                {"id": schedule_id, "time": time, "keyword": keyword}
+            )
         return note
 
     async def _handle_nickname_command(self, event: AstrMessageEvent, rest: list[str]) -> str:

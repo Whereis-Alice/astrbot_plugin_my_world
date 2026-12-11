@@ -91,6 +91,8 @@ class SocialMixin:
     def judge_turn_interaction(
         self, session: str, user: str, sources: list[dict], judgment: InteractionJudgment | None, *, addressing: str
     ) -> TurnInteraction:
+        if not self.feature_enabled("relationships"):
+            return TurnInteraction()
         source = interaction_source(judgment, sources, session, user, addressing)
         if source is None:
             return TurnInteraction()
@@ -112,6 +114,8 @@ class SocialMixin:
     def record_turn_interaction(
         self, session: str, user: str, sources: list, delta: float, reason: str
     ) -> float:
+        if not self.feature_enabled("relationships"):
+            return 0.0
         if (
             not self.world.profile.interaction_learning
             or not self.profiles.enabled()
@@ -180,6 +184,8 @@ class SocialMixin:
 
     @session_scoped
     async def maintain_social_learning(self, session_id: str) -> None:
+        if not self.feature_enabled("social_learning"):
+            return
         if (
             not self.is_enabled(session_id)
             or not self.world.profile.interaction_learning

@@ -466,7 +466,10 @@ class ProfileWeaverService:
 
     @property
     def enabled(self) -> bool:
-        return _cfg_bool(self.config.get("weaver_enabled"), True)
+        feature = getattr(self.plugin, "feature_enabled", None)
+        return (_cfg_bool(self.config.get("weaver_enabled"), True)
+                and (not callable(feature) or feature("contacts"))
+                and bool(getattr(self.plugin, "enabled", True)))
 
     @property
     def session_based(self) -> bool:
@@ -488,7 +491,8 @@ class ProfileWeaverService:
 
     @property
     def proactive_extraction_enabled(self) -> bool:
-        return self.enabled and _cfg_bool(
+        feature = getattr(self.plugin, "feature_enabled", None)
+        return self.enabled and (not callable(feature) or feature("profile_extraction")) and _cfg_bool(
             self.config.get("weaver_proactive_extraction_enabled"), True
         )
 

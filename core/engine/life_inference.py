@@ -57,17 +57,16 @@ def locked_life_work(fn):
 
 
 def decision_state(payload: dict) -> dict:
-    result = {k: copy.deepcopy(v) for k, v in payload.items() if k not in TIME_FIELDS}
+    """Comparison view over owned snapshots, copying only fields edited below."""
+    result = {k: v for k, v in payload.items() if k not in TIME_FIELDS}
     if isinstance(result.get("life_decision"), dict):
         # The read-only life overview refreshes the same choice's observation
         # time. Only a changed choice, reason or matter invalidates inference.
-        result["life_decision"].pop("at", None)
+        result["life_decision"] = {k: v for k, v in result["life_decision"].items() if k != "at"}
     if result.get("current_action"):
-        for name in ACTION_TIME_FIELDS:
-            result["current_action"].pop(name, None)
+        result["current_action"] = {k: v for k, v in result["current_action"].items() if k not in ACTION_TIME_FIELDS}
     if result.get("idle_activity"):
-        for name in IDLE_TIME_FIELDS:
-            result["idle_activity"].pop(name, None)
+        result["idle_activity"] = {k: v for k, v in result["idle_activity"].items() if k not in IDLE_TIME_FIELDS}
         try:
             until = int(payload["idle_activity"].get("until_tick") or 0)
             result["idle_completed"] = bool(until and int(payload.get("world_time") or 0) >= until)
@@ -116,7 +115,7 @@ def _natural_heart_decay(engine, before, after) -> bool:
 
 def _miss_frontier(engine, payload, scores):
     from ..state import WorldState
-    state = WorldState.from_payload(copy.deepcopy(payload), payload["session_id"])
+    state = WorldState.from_payload(payload, payload["session_id"])
     eager = engine.decider.reach_out_eagerness(state)
     if float(state.loneliness or 0) > .7:
         eager *= 1.4
@@ -136,7 +135,7 @@ def _natural_miss_growth(engine, before, after) -> bool:
     rate = float(profile.miss_growth_per_min or 0)
     if not profile.enabled or rate <= 0 or beats <= 0:
         return False
-    state = WorldState.from_payload(copy.deepcopy(before), before["session_id"])
+    state = WorldState.from_payload(before, before["session_id"])
     maximum = rate * max(.1, engine.tick_seconds / 60) * beats * (1 + max(0., float(profile.miss_loneliness_weight or 0)))
     for uid in old.keys() | new.keys():
         first, last = float(old.get(uid, 0)), float(new.get(uid, 0))
@@ -247,7 +246,9 @@ def _natural_idle_practice(engine, before, after) -> bool:
         return accounted == previous and new.get("practice_id") == old.get("practice_id")
     if accounted <= previous:
         return False
-    expected = WorldState.from_payload(copy.deepcopy(before), before["session_id"])
+    predicted_fields = {**before, "idle_activity": dict(old),
+                        "life_interests": copy.deepcopy(before.get("life_interests", {}))}
+    expected = WorldState.from_payload(predicted_fields, before["session_id"])
     action = expected.idle_activity
     at = float((after.get("life_interests", {}).get(identifier) or {}).get("last_at") or 0)
     if not 0 < at <= engine._now() or at > float(new.get("progress_at") or engine._now()):
@@ -288,13 +289,13 @@ def comparable_life_states(engine, before, after):
     retained = set()
     for name, validator in (("heart_knots", _natural_heart_decay), ("miss", _natural_miss_growth)):
         if first.get(name) != last.get(name) and _natural_change(validator, engine, before, after):
-            first[name] = copy.deepcopy(last[name])
+            first[name] = last[name]
             retained.add(name)
     if _natural_change(_natural_idle_practice, engine, before, after):
         for row in (first["idle_activity"], last["idle_activity"]):
             for name in IDLE_PRACTICE_FIELDS:
                 row.pop(name, None)
-        first["life_interests"] = copy.deepcopy(last["life_interests"])
+        first["life_interests"] = last["life_interests"]
         retained.add("life_interests")
     if _canonical_matters(before) and _canonical_matters(after):
         first.pop("own_topics", None)
@@ -352,8 +353,7 @@ async def released_life_lock(engine):
     sessions_config = lease["sessions"].model_dump(mode="json") if lease["sessions"] else None
     schedules = lease["schedules"].model_dump() if lease["schedules"] else None
     day = lease["day"]
-    await engine.save_state(state)
-    before = state.to_payload()
+    before = await engine.save_state(state, snapshot=True)
     lock.release()
     lease["released"] = True
     lease["save"] = False
@@ -366,7 +366,7 @@ async def released_life_lock(engine):
             from ..state import WorldState
             latest = WorldState.from_payload(await engine.db.call("get_state", key), key)
             current_persona = await engine._persona_text(origin)
-            after = latest.to_payload()
+            after = latest.payload_view()
             before_decision, after_decision, retained = comparable_life_states(engine, before, after)
             changed_fields = sorted(k for k in before_decision.keys() | after_decision.keys()
                                     if before_decision.get(k) != after_decision.get(k))
