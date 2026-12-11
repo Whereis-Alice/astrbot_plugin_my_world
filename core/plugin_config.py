@@ -8,7 +8,7 @@ from collections.abc import Iterator, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any
 
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 LAYOUT_KEY = "_config_layout_version"
 FEATURE_DEFAULTS = dict.fromkeys(
     (
@@ -68,7 +68,7 @@ def _group_items() -> dict[str, dict[str, Any]]:
 
 
 GROUP_ITEMS = _group_items()
-FIELD_GROUPS = {key: group for group, items in GROUP_ITEMS.items() for key in items}
+FIELD_GROUPS = {key: group for group, items in GROUP_ITEMS.items() for key in items if key != "enabled"}
 
 
 def migrate_plugin_config(config: MutableMapping[str, Any], *, save: bool = True) -> bool:
@@ -79,17 +79,28 @@ def migrate_plugin_config(config: MutableMapping[str, Any], *, save: bool = True
     provider selections are copied unchanged. Completed migrations reset the
     hidden keys to their schema defaults, preventing repeated integrity writes.
     """
-    if config.get(LAYOUT_KEY) == LAYOUT_VERSION:
+    version = config.get(LAYOUT_KEY, 0)
+    if version == LAYOUT_VERSION:
         return False
+    # v1 stored the real master switch in runtime.enabled and reset the hidden
+    # flat enabled key. Keep both schema paths until this value has been moved.
+    if version == 1:
+        runtime = config.get("runtime")
+        if isinstance(runtime, Mapping) and runtime.get("enabled") is not None:
+            config["enabled"] = copy.deepcopy(runtime["enabled"])
+    config.setdefault("enabled", True)
     for group, items in GROUP_ITEMS.items():
         current = config.get(group)
         values = dict(current) if isinstance(current, Mapping) else {}
         for key, metadata in items.items():
             default = copy.deepcopy(metadata.get("default"))
+            if key == "enabled":
+                values[key] = default
+                continue
             legacy = config.get(key)
             # On upgrade AstrBot has already populated every new group with its
             # defaults. Preserve an explicitly different new value if present.
-            if legacy is not None and (key not in values or values[key] == default):
+            if version != 1 and legacy is not None and (key not in values or values[key] == default):
                 values[key] = copy.deepcopy(legacy)
             else:
                 values.setdefault(key, default)

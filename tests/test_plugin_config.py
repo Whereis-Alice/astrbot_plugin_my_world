@@ -15,6 +15,7 @@ from core.plugin_config import (
     FIELD_GROUPS,
     GROUP_ITEMS,
     LAYOUT_KEY,
+    LAYOUT_VERSION,
     PluginConfigView,
     feature_enabled,
     feature_options,
@@ -51,7 +52,10 @@ class PluginConfigTests(unittest.TestCase):
         view = PluginConfigView(config)
         for key, expected in previous.items():
             self.assertEqual(view[key], expected, key)
-            self.assertEqual(config[key], GROUP_ITEMS[FIELD_GROUPS[key]][key].get("default"), key)
+            if key in FIELD_GROUPS:
+                self.assertEqual(config[key], GROUP_ITEMS[FIELD_GROUPS[key]][key].get("default"), key)
+            else:
+                self.assertEqual(config[key], expected, key)
         self.assertEqual(config.saves, 1)
         self.assertFalse(migrate_plugin_config(config))
         self.assertEqual(config.saves, 1)
@@ -112,6 +116,32 @@ class PluginConfigTests(unittest.TestCase):
             self.assertTrue(schema[group]["collapsed"], group)
         self.assertEqual(set(schema["features"]["items"]) - {"preset"}, set(FEATURE_DEFAULTS))
         self.assertEqual(schema[LAYOUT_KEY]["default"], 0)
+
+    def test_master_switch_is_first_visible_and_legacy_group_is_hidden(self):
+        schema = json.loads((Path(__file__).resolve().parents[1] / "_conf_schema.json").read_text("utf-8"))
+        self.assertEqual(next(iter(schema)), "enabled")
+        self.assertEqual(schema["enabled"]["description"], "小世界总开关")
+        self.assertFalse(schema["enabled"].get("invisible", False))
+        self.assertTrue(schema["runtime"]["items"]["enabled"]["invisible"])
+        self.assertNotIn("enabled", FIELD_GROUPS)
+
+    def test_v1_disabled_master_moves_to_top_and_later_edits_are_not_replayed(self):
+        config = SavedConfig(self.defaults())
+        config.update({LAYOUT_KEY: 1, "enabled": True})
+        config["runtime"]["enabled"] = False
+        config["models"]["speech_provider_id"] = ""
+        config["speech_provider_id"] = "stale-hidden-provider"
+        self.assertTrue(migrate_plugin_config(config))
+        self.assertFalse(config["enabled"])
+        self.assertTrue(config["runtime"]["enabled"])
+        self.assertEqual(config[LAYOUT_KEY], LAYOUT_VERSION)
+        view = PluginConfigView(config)
+        self.assertFalse(view["enabled"])
+        self.assertEqual(view["speech_provider_id"], "")
+        view["enabled"] = True
+        config["runtime"]["enabled"] = False
+        self.assertFalse(migrate_plugin_config(config))
+        self.assertTrue(view["enabled"])
 
     def test_core_only_mode_has_explicit_precedence_and_custom_restores_choices(self):
         config = {"features": {"preset": "core_only", "inner_thoughts": False, "world": True}}

@@ -1,4 +1,11 @@
 {
+  "enabled": {
+    "description": "小世界总开关",
+    "hint": "控制整个小世界。关闭后，内心活动、通讯录自动维护及关系与好感更新也会停止；只保留这些功能时，请保持开启并选择精简模式。",
+    "obvious_hint": true,
+    "type": "bool",
+    "default": true
+  },
   "features": {
     "type": "object",
     "description": "功能开关",
@@ -131,11 +138,12 @@
     "collapsed": true,
     "items": {
       "enabled": {
-        "description": "启用插件",
+        "description": "旧版总开关（迁移兼容）",
         "hint": "插件总开关。关掉后不监听消息、不接管回复、不推进世界时钟。",
-        "obvious_hint": true,
+        "obvious_hint": false,
         "type": "bool",
-        "default": true
+        "default": true,
+        "invisible": true
       },
       "reply_mode": {
         "invisible": true,
@@ -840,14 +848,6 @@
         "default": []
       }
     }
-  },
-  "enabled": {
-    "description": "启用插件",
-    "hint": "插件总开关。关掉后不监听消息、不接管回复、不推进世界时钟。",
-    "obvious_hint": true,
-    "type": "bool",
-    "default": true,
-    "invisible": true
   },
   "web_enabled": {
     "description": "启用网页编辑器",
