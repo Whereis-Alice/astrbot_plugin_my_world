@@ -416,7 +416,8 @@
         "hint": "插件自动维护，请勿手动修改。",
         "obvious_hint": false,
         "type": "string",
-        "default": ""
+        "default": "",
+        "invisible": true
       },
       "weaver_llm_tools_enabled": {
         "description": "启用通讯录查询与画像工具",
