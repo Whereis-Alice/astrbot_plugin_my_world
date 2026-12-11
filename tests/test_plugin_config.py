@@ -143,6 +143,13 @@ class PluginConfigTests(unittest.TestCase):
         self.assertFalse(migrate_plugin_config(config))
         self.assertTrue(view["enabled"])
 
+    def test_explicit_top_level_disable_is_preserved_on_first_v1_upgrade(self):
+        config = SavedConfig(self.defaults())
+        config.update({LAYOUT_KEY: 1, "enabled": False})
+        config["runtime"]["enabled"] = True
+        self.assertTrue(migrate_plugin_config(config))
+        self.assertFalse(PluginConfigView(config)["enabled"])
+
     def test_core_only_mode_has_explicit_precedence_and_custom_restores_choices(self):
         config = {"features": {"preset": "core_only", "inner_thoughts": False, "world": True}}
         self.assertEqual({name for name, value in feature_options(config).items() if value}, set(CORE_FEATURES))

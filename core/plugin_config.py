@@ -84,7 +84,7 @@ def migrate_plugin_config(config: MutableMapping[str, Any], *, save: bool = True
         return False
     # v1 stored the real master switch in runtime.enabled and reset the hidden
     # flat enabled key. Keep both schema paths until this value has been moved.
-    if version == 1:
+    if version == 1 and config.get("enabled") is not False:
         runtime = config.get("runtime")
         if isinstance(runtime, Mapping) and runtime.get("enabled") is not None:
             config["enabled"] = copy.deepcopy(runtime["enabled"])
