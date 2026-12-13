@@ -309,11 +309,13 @@ class StateDynamics:
         self,
         config: DynamicsConfig | None = None,
         *,
+        enabled: bool = True,
         now_provider: Callable[[], float] | None = None,
         hour_provider: Callable[[], int] | None = None,
         datetime_provider: Callable[[float], datetime] | None = None,
     ) -> None:
         self.config = config or DynamicsConfig()
+        self.enabled = bool(enabled)
         self._now_provider = now_provider
         self._hour_provider = hour_provider
         self._datetime_provider = datetime_provider
@@ -364,6 +366,8 @@ class StateDynamics:
         返回 True 表示这一轮触发了安全阀（调用方可以据此记一条日志）。
         """
 
+        if not self.enabled:
+            return False
         minutes = max(0.0, float(elapsed_seconds)) / 60.0
         if minutes <= 0:
             return False
@@ -517,6 +521,8 @@ class StateDynamics:
         而且 tick 一改长，脉冲与衰减的相对顺序就会失真。
         """
 
+        if not self.enabled:
+            return False
         stamp = self._now() if now is None else float(now)
         last = float(state.affect_synced_at or 0.0)
         if last <= 0:
@@ -690,6 +696,8 @@ class StateDynamics:
     def refresh(self, state: WorldState, *, now: float | None = None) -> None:
         """外部改了五维之后，把效价基线跟着重算一遍。"""
 
+        if not self.enabled:
+            return
         stamp = self._now() if now is None else float(now)
         self._refresh(state, hour=self._hour(stamp))
 
@@ -705,6 +713,8 @@ class StateDynamics:
     ) -> bool:
         """事件脉冲。返回 True 表示顺带触发了安全阀。"""
 
+        if not self.enabled:
+            return False
         effects = EVENT_EFFECTS.get(kind)
         if not effects:
             return False
@@ -738,7 +748,7 @@ class StateDynamics:
         返回 True 表示这一次真的推动了心情（也才记进限额）。
         """
 
-        if kind not in ("soothed", "understood"):
+        if not self.enabled or kind not in ("soothed", "understood"):
             return False
         if kind == "soothed" and float(state.valence) >= SOOTHE_VALENCE_BELOW:
             return False
@@ -788,7 +798,7 @@ class StateDynamics:
         正向部分要占当天的聊天额度，见 ``_spend_chat_valence``。
         """
 
-        if not delta:
+        if not self.enabled or not delta:
             return False
         return self._apply_pulse(
             state,
@@ -814,7 +824,7 @@ class StateDynamics:
         只是这次的数值不是预设好的事件表，而是当场算出来的。
         """
 
-        if not effects:
+        if not self.enabled or not effects:
             return False
         clean: dict[str, float] = {}
         for name, value in dict(effects).items():
@@ -852,6 +862,8 @@ class StateDynamics:
         日常陪伴改的是好感度，不是心情的量程；负向不占（难过不因为今天被怼过就不算数）。
         """
 
+        if not self.enabled:
+            return False
         reset = self._sync_emotions(state, now=now)
         # 快照：两轴的互相影响都用"事件发生前"的值算，先后顺序不影响结果
         snap_affect = float(state.affect)
@@ -915,6 +927,8 @@ class StateDynamics:
         只对增减类（``+`` / ``-``）生效，设值（``=``）与倍数（``×``）不受影响。
         """
 
+        if not self.enabled:
+            return
         for field, raw in (effects or {}).items():
             text = str(raw).strip()
             if not text:
@@ -1058,6 +1072,8 @@ class StateDynamics:
         "被叫了 20 次"和"被夸了 20 次"是两回事，不该互相磨掉。
         """
 
+        if not self.enabled:
+            return False
         stamp = self._now() if now is None else float(now)
         streak_at = state.praise_streak_at if isinstance(state.praise_streak_at, dict) else {}
         streak_map = state.praise_streak if isinstance(state.praise_streak, dict) else {}
@@ -1113,6 +1129,8 @@ class StateDynamics:
           （``desire_contact_warm``，默认 0.005×亲密度）。
         """
 
+        if not self.enabled:
+            return 0.0
         touch = max(0.0, float(intimacy or 0.0))
         if touch <= 0:
             return 0.0
@@ -1170,6 +1188,8 @@ class StateDynamics:
         ``scale`` 由调用方按关系亲疏给（越亲近的人越管用）。
         """
 
+        if not self.enabled:
+            return 0.0
         bonus = self._desire_config("desire_tease", 0.05) * max(0.0, float(scale or 0.0))
         if bonus <= 0:
             return 0.0

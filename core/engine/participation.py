@@ -303,8 +303,9 @@ class ParticipationMixin:
         if source == "browse":
             rows.sort(key=lambda row: int(row.get("seq") or 0))
         _, _, style = self.style_for(state, target, remember=False)
-        life = {"mood": state.mood,
-                "local_time": self.local_now().isoformat(timespec="minutes")}
+        life = {"local_time": self.local_now().isoformat(timespec="minutes")}
+        if self.feature_enabled("state_values"):
+            life["mood"] = state.mood
         materials = []
         # Speech uses life evidence only when this conversation actually touches it.
         # Keep intelligent selection for questions/continuations without offering an

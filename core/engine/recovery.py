@@ -47,7 +47,8 @@ class RecoveryMixin:
 
     def sync_activity_recovery(self, state) -> None:
         """Drop incompatible old sleep state without granting completion rewards."""
-        state.sleep_pressure = 0
+        if self.feature_enabled("state_values"):
+            state.sleep_pressure = 0
         state.drowsy_sleep_step = {}
         state.drowsy_started_world_time = 0
         state.drowsy_started_at = 0

@@ -235,7 +235,7 @@ class SleepMixin:
         state.sleep_named_count = 0
         state.sleep_noise_at = 0.0
         penalty = abs(float(getattr(config, "energy_penalty", 0.05) or 0.0))
-        if penalty:
+        if penalty and self.feature_enabled("state_values"):
             state.energy = max(0.0, float(state.energy) - penalty)
         self._set_grumpy(
             state,
@@ -694,6 +694,8 @@ class SleepMixin:
         返回压完之后的困意。
         """
 
+        if not self.feature_enabled("state_values"):
+            return float(state.sleep_pressure or 0.0)
         config = self.world.sleep
         if amount is None:
             try:

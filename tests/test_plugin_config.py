@@ -159,7 +159,9 @@ class PluginConfigTests(unittest.TestCase):
         self.assertFalse(feature_enabled(config, "unknown"))
 
     def test_missing_feature_values_keep_existing_behavior(self):
-        self.assertTrue(all(feature_options({}).values()))
+        defaults = feature_options({})
+        self.assertFalse(defaults["state_values"])
+        self.assertTrue(all(value for name, value in defaults.items() if name != "state_values"))
         config = {"features": {"world": "false", "contacts": "true", "memory": False}}
         self.assertFalse(feature_enabled(config, "world"))
         self.assertTrue(feature_enabled(config, "contacts"))

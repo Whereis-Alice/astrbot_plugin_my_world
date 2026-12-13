@@ -960,7 +960,7 @@ class ActionsRunMixin:
             "保持原有人设，只依据下面的生活记录和当下处境；未执行的计划不能当成已经做过的事，"
             "不要虚构工具结果、共同经历或他人的内心。没有新的想法可以留空。",
             self.prompts.dialogue_scene_layer(node),
-            self.prompts._state_block(state, tick_seconds=self.tick_seconds, sleep_config=self.world.sleep),
+            self.prompts.state_context_block(state, tick_seconds=self.tick_seconds, sleep_config=self.world.sleep),
             background,
         ) if part)
         prompt = (f"这次想事情的缘由：{intent}\n"

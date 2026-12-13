@@ -324,6 +324,8 @@ class CalendarDiaryMixin:
         extra_prompt: str = "",
         _locked: bool = False,
     ) -> dict[str, Any] | None:
+        if not self.feature_enabled("calendar_diary"):
+            return None
         year = int(year or self.local_now().year)
         cfg = getattr(self.world, "calendar", None)
         if cfg is None or not getattr(cfg, "enabled", True):
@@ -660,6 +662,8 @@ class CalendarDiaryMixin:
         extra_prompt: str = "",
         _locked: bool = False,
     ) -> dict[str, Any] | None:
+        if not self.feature_enabled("calendar_diary"):
+            return None
         cfg = getattr(self.world, "diary", None)
         if cfg is None or not getattr(cfg, "enabled", True):
             return None
@@ -777,6 +781,8 @@ class CalendarDiaryMixin:
     async def maintain_calendar_diaries(self) -> None:
         """Fill missing annual calendars and completed-day diaries in the background."""
 
+        if not self.feature_enabled("calendar_diary"):
+            return
         seen: set[str] = set()
         checked = getattr(self, "_calendar_diary_checked_at", None)
         if checked is None:
@@ -854,6 +860,8 @@ class CalendarDiaryMixin:
                     break
 
     async def life_context_text(self, session_id: str) -> str:
+        if not self.feature_enabled("calendar_diary"):
+            return ""
         cfg = getattr(self.world, "life_context", None)
         if cfg is None or not getattr(cfg, "enabled", True):
             return ""

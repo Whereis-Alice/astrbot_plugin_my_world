@@ -29,7 +29,7 @@ class FeatureHooksTests(unittest.IsolatedAsyncioTestCase):
     async def test_core_only_starts_no_background_clock_or_visit_listener(self):
         self.plugin.visits.start = AsyncMock()
         await self.plugin.initialize()
-        self.assertIsNone(self.plugin._tick_task)
+        self.assertIsNotNone(self.plugin._tick_task)
         self.plugin.visits.start.assert_not_awaited()
 
     async def test_core_only_keeps_host_persona_tools_and_skips_world_reply(self):

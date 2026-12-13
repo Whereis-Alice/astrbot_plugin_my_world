@@ -277,10 +277,16 @@ def runtime_context(prompts: Any, state: Any, node: Any, request: ContextRequest
         state.state = "idle"
         activity = str(values.get("visit_activity") or "与友邻一起相处")
     base = [CONTEXT_GUIDANCE,
-            "# 你的状态\n" + prompts._state_block(state, dwell_minutes=0 if visit_presence else prompts._dwell_minutes(state),
-                                                  tick_seconds=prompts.tick_seconds, sleep_config=prompts.world.sleep),
             f"# 当前动作：{activity}",
             f"# 当前位置：{visit_presence or (node.name if node else '未知')}"]
+    state_context = prompts.state_context_block(
+        state,
+        dwell_minutes=0 if visit_presence else prompts._dwell_minutes(state),
+        tick_seconds=prompts.tick_seconds,
+        sleep_config=prompts.world.sleep,
+    )
+    if state_context:
+        base.append("# 你的状态\n" + state_context)
     if now is not None:
         base.append(prompts._clock_line(now))
     if visit_presence:

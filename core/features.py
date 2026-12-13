@@ -28,7 +28,11 @@ class FeatureFlags:
     proactive_chat: bool = True
     chat_browse: bool = True
     memory: bool = True
+    calendar_diary: bool = True
     social_learning: bool = True
+    # Direct engine construction keeps the historical behaviour; the plugin
+    # schema explicitly defaults this switch to off through from_mapping().
+    state_values: bool = True
     weather: bool = True
     nickname_sync: bool = True
     world_generation: bool = True
@@ -39,9 +43,16 @@ class FeatureFlags:
     def from_mapping(cls, values: Any) -> FeatureFlags:
         data = values if isinstance(values, Mapping) else {}
         if data.get("preset") == "core_only":
-            return cls(**{item.name: item.name in {"inner_thoughts", "contacts", "relationships"}
+            from .plugin_config import CORE_FEATURES
+
+            return cls(**{item.name: item.name in CORE_FEATURES
                           for item in fields(cls)})
-        return cls(**{item.name: _switch(data.get(item.name)) for item in fields(cls)})
+        from .plugin_config import FEATURE_DEFAULTS
+
+        return cls(**{
+            item.name: _switch(data.get(item.name), FEATURE_DEFAULTS.get(item.name, bool(item.default)))
+            for item in fields(cls)
+        })
 
     def enabled(self, name: str) -> bool:
         return bool(getattr(self, name, False))
@@ -52,7 +63,8 @@ class FeatureFlags:
     @property
     def background_enabled(self) -> bool:
         return ((self.world and self.autonomous_life)
-                or self.any_enabled("schedules", "chat_browse", "weather", "social_learning", "world_visits"))
+                or self.any_enabled("schedules", "chat_browse", "weather", "social_learning",
+                                    "world_visits", "calendar_diary"))
 
 
 def apply_runtime_features(world: Any, schedules: Any, flags: FeatureFlags):
@@ -88,6 +100,7 @@ def apply_runtime_features(world: Any, schedules: Any, flags: FeatureFlags):
     if not flags.world or not flags.autonomous_life:
         world.idle_life.enabled = False
         world.state_dynamics.life_matter_enabled = False
+    if not flags.calendar_diary:
         world.calendar.enabled = False
         world.diary.enabled = False
         world.life_context.enabled = False

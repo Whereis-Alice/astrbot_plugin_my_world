@@ -31,6 +31,8 @@ class CuddleMixin:
     def desire_push_ready(self, state: WorldState) -> bool:
         """现在该不该把这一轮交给大模型，让她自己想想怎么贴。"""
 
+        if not self.feature_enabled("state_values"):
+            return False
         config = self.world.state_dynamics
         if not bool(getattr(config, "desire_push_enabled", True)):
             return False
@@ -545,6 +547,8 @@ class CuddleMixin:
         不这么做就是查户口，不是关心。
         """
 
+        if not self.feature_enabled("state_values"):
+            return ""
         config = self.world.profile
         if not bool(getattr(config, "ask_about_enabled", True)):
             return ""

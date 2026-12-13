@@ -20,12 +20,22 @@ class FeatureFlagsTests(unittest.TestCase):
     def test_core_preset_overrides_stale_individual_switches(self):
         flags = FeatureFlags.from_mapping({"preset": "core_only", "world": True, "contacts": False})
         self.assertTrue(flags.inner_thoughts and flags.contacts and flags.relationships)
-        self.assertFalse(flags.world or flags.actions or flags.background_enabled)
+        self.assertTrue(flags.memory and flags.calendar_diary and flags.social_learning)
+        self.assertFalse(flags.world or flags.actions or flags.state_values)
 
     def test_missing_switches_preserve_old_behavior_and_strings_are_parsed(self):
         flags = FeatureFlags.from_mapping({"world": "false", "contacts": "true"})
         self.assertFalse(flags.world)
         self.assertTrue(flags.contacts and flags.relationships)
+        self.assertFalse(flags.state_values)
+
+    def test_calendar_diary_can_run_without_world_life_or_numeric_state(self):
+        values = {name: False for name in FeatureFlags.__dataclass_fields__}
+        values["calendar_diary"] = True
+        flags = FeatureFlags(**values)
+        self.assertTrue(flags.background_enabled)
+        self.assertTrue(flags.calendar_diary)
+        self.assertFalse(flags.world or flags.autonomous_life or flags.state_values)
 
 
 class RuntimeFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +72,57 @@ class RuntimeFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.world_path.read_bytes(), original_world)
         self.assertEqual(self.store.schedules_path.read_bytes(), original_schedules)
 
+    async def test_calendar_diary_runtime_is_independent_of_world_and_autonomy(self):
+        self.set_flags(world=False, autonomous_life=False, calendar_diary=True)
+        with self.engine.config_scope(SID):
+            self.assertTrue(self.engine.world.calendar.enabled)
+            self.assertTrue(self.engine.world.diary.enabled)
+            self.assertTrue(self.engine.world.life_context.enabled)
+            self.assertFalse(self.engine.world.idle_life.enabled)
+
+    async def test_disabled_calendar_diary_blocks_manual_and_background_generation(self):
+        self.set_flags(calendar_diary=False)
+        self.engine._journal_persona = AsyncMock(side_effect=AssertionError("Calendar is disabled"))
+        self.engine.tick_session_ids = lambda: (_ for _ in ()).throw(AssertionError("Background work ran"))
+        self.assertIsNone(await self.engine.ensure_calendar(SID, 2026, force=True))
+        self.assertIsNone(await self.engine.ensure_diary(SID, "2026-01-01", force=True))
+        self.assertIsNone(await self.engine.maintain_calendar_diaries())
+        self.assertEqual(await self.engine.life_context_text(SID), "")
+        self.engine._journal_persona.assert_not_awaited()
+
+    async def test_disabled_numeric_state_keeps_saved_values_but_blocks_runtime_updates(self):
+        self.set_flags(preset="core_only")
+        async with self.engine.session_state(SID) as state:
+            state.energy = 0.12
+            state.loneliness = 0.83
+            state.affect = 0.78
+            state.mood = "低落"
+            before = (state.energy, state.loneliness, state.affect, state.valence, state.mood)
+            self.assertEqual(self.engine.prompts.state_context_block(state), "")
+            _system, runtime = self.engine.prompts.build_dialogue_prompt(
+                persona_text="测试人设", state=state, node=self.engine.node(state.node_id)
+            )
+            for label in ("精力", "孤独感", "好奇心", "心潮", "效价", "无聊", "欲求", "困意"):
+                self.assertNotIn(label, runtime)
+            self.assertFalse(self.engine.dynamics.tick(
+                state, node=None, elapsed_seconds=3600, world=self.engine.world,
+                now=self.engine._now() + 3600,
+            ))
+            self.engine.dynamics.apply_event(state, "positive_words", now=self.engine._now())
+            self.engine.dynamics.apply_effects(state, {"energy": "+0.5", "valence": "=1"})
+            self.assertNotIn("精力", self.engine._state_persona_line(state, None))
+            self.assertNotIn("心情", self.engine._compose_state_text(state))
+            self.assertEqual(
+                (state.energy, state.loneliness, state.affect, state.valence, state.mood), before
+            )
+
+        snapshot = await self.engine.snapshot(SID)
+        self.assertFalse(snapshot["state_values_enabled"])
+        self.assertEqual(snapshot["values"], {})
+        self.assertEqual(snapshot["mood"], "")
+        self.assertEqual((await self.engine.state_history(SID))["points"], [])
+        self.assertEqual(await self.engine.set_values(SID, {"energy": 1}), {})
+
     async def test_core_preset_does_not_advance_life_or_queue_disabled_work(self):
         self.set_flags(preset="core_only")
         queued = []
@@ -71,7 +132,7 @@ class RuntimeFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.engine.tick(), [])
         self.engine._tick_session.assert_not_awaited()
         self.engine.run_schedules.assert_not_awaited()
-        self.assertEqual(queued, ["profile_sync"])
+        self.assertEqual(queued, ["profile_sync", "social:test:GroupMessage:100", "calendar_diary"])
 
     async def test_contacts_continue_without_affinity_or_default_relationships(self):
         self.set_flags(relationships=False)

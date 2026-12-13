@@ -148,7 +148,7 @@ class TickMixin:
         # Calendar and diary are maintenance work. Queue them after the core
         # clock and schedule pass so they cannot consume a reply path's scripted
         # model turn or delay the life state itself.
-        if life_enabled:
+        if self.feature_enabled("calendar_diary"):
             self.queue_background("calendar_diary", self.maintain_calendar_diaries)
         return [*outcomes, *schedule_rows]
 
@@ -196,7 +196,8 @@ class TickMixin:
                                        now=self._now(), stay_up_costs=False)
             if action:
                 self.settle_recovery_progress(state, action)
-            state.mood = self.dynamics.derive_mood(state)
+            if self.feature_enabled("state_values"):
+                state.mood = self.dynamics.derive_mood(state)
             await self._record_history(state, self.node(state.node_id))
             return TickOutcome(session_id=session_id, notes=["后台仍在思考，基本生活时钟继续推进"],
                                summary={"world_time": state.world_time, "thinking": True})
@@ -247,7 +248,8 @@ class TickMixin:
                     "hint": info.hint if info is not None else "",
                 })
             mood_reset = self._settle_elapsed_needs(state, node=node, elapsed_seconds=elapsed_life, now=self._now())
-            state.mood = self.dynamics.derive_mood(state)
+            if self.feature_enabled("state_values"):
+                state.mood = self.dynamics.derive_mood(state)
             if state.stay_up_until and state.world_time > int(state.stay_up_until):
                 state.stay_up_until = 0
 
@@ -427,7 +429,8 @@ class TickMixin:
             state.state = home_state
             if current:
                 current.pop("offline_tick_settled", None)
-        state.mood = self.dynamics.derive_mood(state)
+        if self.feature_enabled("state_values"):
+            state.mood = self.dynamics.derive_mood(state)
         await self._record_history(state, None)
 
     async def _tick_continuous(

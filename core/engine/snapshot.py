@@ -239,6 +239,7 @@ class SnapshotMixin:
         event_help = self._pending_event_help(state, event_persona)
         visit = active_visit(self, session_id)
         now = self._now()
+        state_values_enabled = self.feature_enabled("state_values")
         return {
             "session_id": session_id,
             "world_time": state.world_time,
@@ -246,9 +247,10 @@ class SnapshotMixin:
             "node_id": state.node_id,
             "node_name": presence_text(visit, now=self._now()) if visit else node.name if node else "",
             "state": state.state,
+            "state_values_enabled": state_values_enabled,
             # 扩展想显示的状态（例如"兴奋中"）：只给编辑器看，不进群名片
             "extension_status": self.extensions.status_text(state, session_id),
-            "mood": state.mood,
+            "mood": state.mood if state_values_enabled else "",
             # 今天的基调（每天掷一次）：只调各条曲线的快慢，界面上说清是哪一种
             "day_mood": {
                 "id": str(state.day_mood or ""),
@@ -264,16 +266,15 @@ class SnapshotMixin:
                 ),
                 "day": str(state.day_mood_day or ""),
                 "enabled": bool(getattr(self.world.state_dynamics, "daily_mood_enabled", True)),
-            },
-            "values": self.dynamics.values(state),
+            } if state_values_enabled else {"enabled": False},
+            "values": self.dynamics.values(state) if state_values_enabled else {},
             # 困不困 / 答应了"等会儿再睡"到什么时候（面板与编辑器看这一段）
             "sleep": {
                 "mode": self.world.sleep.mode,
                 "rhythm": dict(state.sleep_rhythm),
                 "history": list(state.sleep_history),
-                "pressure": round(
-                    max(0.0, min(1.0, float(state.sleep_pressure or 0.0))), 4
-                ),
+                "pressure": round(max(0.0, min(1.0, float(state.sleep_pressure or 0.0))), 4)
+                    if state_values_enabled else 0.0,
                 "threshold": float(
                     getattr(getattr(self.world, "sleep", None), "pressure_threshold", 0.85)
                     or 0.85
@@ -294,10 +295,10 @@ class SnapshotMixin:
                 "end_hour": int(getattr(getattr(self.world, "night", None), "end_hour", 7) or 0),
             },
             # 情绪两轴的派生结果：心情词、正在气头上的标记、这一轮的表达格
-            "storm": bool(state.storm),
+            "storm": bool(state.storm) if state_values_enabled else False,
             "style": {
-                "cell": state.last_style_cell,
-                "say_limit": int(state.last_say_limit or 0),
+                "cell": state.last_style_cell if state_values_enabled else "",
+                "say_limit": int(state.last_say_limit or 0) if state_values_enabled else 0,
             },
             "interject": dict(state.interject_stats or {}),
             "participation": dict(state.participation.get(session_id) or {}),
@@ -396,7 +397,7 @@ class SnapshotMixin:
                 ),
                 "spent": round(float(state.chat_valence_spent or 0.0), 4),
                 "day": str(state.chat_day or ""),
-            },
+            } if state_values_enabled else {"enabled": False},
             # 「还没聊完的事」：状态页能看到她在惦记什么
             "open_topics": [
                 {
@@ -454,7 +455,7 @@ class SnapshotMixin:
             # 「她想找谁」：想念值 / 冷却中的冷却时间 / 今天的主动额度
             "miss": self.miss_overview(state),
             # 「想被碰一碰」：欲求值、触发线、今天还能推几次（和想念并排显示）
-            "desire": self.desire_panel(state),
+            "desire": self.desire_panel(state) if state_values_enabled else {"enabled": False},
             # 从当前位置能直达哪里、各需要多少 tick（给编辑器和调试看）
             "travel": [
                 {

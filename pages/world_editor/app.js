@@ -3344,7 +3344,8 @@ function renderFeatureNotice(features) {
     inner_thoughts: "内心活动", contacts: "通讯录", relationships: "关系与好感",
     world: "世界模拟", actions: "虚拟动作", schedules: "日程", events: "事件",
     autonomous_life: "自主生活", proactive_chat: "主动发言", chat_browse: "聊天浏览",
-    memory: "生活记忆", social_learning: "社交学习", weather: "天气",
+    memory: "生活记忆", calendar_diary: "日历与日记",
+    social_learning: "社交学习", state_values: "数值状态", weather: "天气",
     nickname_sync: "群名片同步", world_generation: "内容生成", world_visits: "世界串门",
     profile_extraction: "自动画像提取",
   };
@@ -5024,9 +5025,26 @@ function sleepRowVisible(data) {
   return Boolean(night.now) || Boolean(night.sleeping) || pressure >= 0.4;
 }
 
+function setNumericStatePanels(enabled) {
+  const visible = Boolean(enabled);
+  document.querySelector(".wellbeing-card")?.classList.toggle("hidden", !visible);
+  document.querySelector(".history-card")?.classList.toggle("hidden", !visible);
+}
+
 function renderValueRows(values, data) {
   const box = $("status-values");
   if (!box) return;
+  const enabled = data?.state_values_enabled !== false;
+  ui.stateValuesEnabled = enabled;
+  setNumericStatePanels(enabled);
+  if (!enabled) {
+    ui.valuesEdit = false;
+    ui.valueDraft = {};
+    box.replaceChildren();
+    const hint = $("status-values-hint");
+    if (hint) hint.textContent = "数值状态已关闭；已有状态数据会保留。";
+    return;
+  }
   // Native toggle events are queued; polling may redraw before they run.
   const previousSleepDetails = box.querySelector(".sleep-rhythm-details");
   if (previousSleepDetails) ui.sleepRhythmOpen = previousSleepDetails.open;
@@ -5438,6 +5456,7 @@ function renderStatusSections(data, stateLabel) {
   const dayMood = data.day_mood || {};
   [
     `状态：${stateLabel}`,
+    ...(data.state_values_enabled === false ? [] : [
     `心情：${data.mood}`,
     dayMood.label
       ? `今天的调子：${dayMood.label}${dayMood.enabled === false ? "（已关，不影响数值）" : ""}`
@@ -5447,6 +5466,7 @@ function renderStatusSections(data, stateLabel) {
           Number(style.say_limit || 0) ? ` · 最多 ${style.say_limit} 条` : ""
         }${data.storm ? " · 正在气头上" : ""}`
       : "",
+    ]),
   ]
     .filter(Boolean)
     .forEach((text) => head.appendChild(el("span", "chip", text)));
@@ -5780,6 +5800,13 @@ async function renderHistory() {
   const sessionId = $("status-session").value;
   const canvas = $("history-canvas");
   if (!canvas) return;
+  if (ui.stateValuesEnabled === false) {
+    setNumericStatePanels(false);
+    canvas.classList.add("hidden");
+    $("history-metrics").textContent = "";
+    if ($("history-empty")) $("history-empty").classList.add("hidden");
+    return;
+  }
   const hours = ui.historyHours;
   const key = `${sessionId}:${hours}`;
   if (ui.historyPending?.key === key) return;
@@ -7284,6 +7311,8 @@ async function refreshStatus() {
   const sessionId = $("status-session").value;
   if (!sessionId) {
     setStatusEmpty("还没有添加任何会话白名单。");
+    ui.stateValuesEnabled = true;
+    setNumericStatePanels(true);
     renderHistory();
     return;
   }
@@ -7291,6 +7320,12 @@ async function refreshStatus() {
     const data = await apiGet("state", { session: sessionId });
     if ($("status-session").value !== sessionId || ui.statusRequest !== requestId) return;
     ui.status = data;
+    ui.stateValuesEnabled = data.state_values_enabled !== false;
+    if (!ui.stateValuesEnabled) {
+      ui.valuesEdit = false;
+      ui.valueDraft = {};
+    }
+    setNumericStatePanels(ui.stateValuesEnabled);
     clearStatusEmpty();
     // 扩展想显示的状态优先（例如亲密扩展在戏里时说"兴奋中"）：
     // 这是编辑器里的一行字，群名片不受影响

@@ -250,7 +250,7 @@ class ScheduleActionsMixin:
         current_type = str((current or {}).get("type") or "")
         if current_type:
             lines.append(f"- 手头的事：{self.prompts.action_label(current_type)}")
-        if str(state.mood or "").strip():
+        if self.feature_enabled("state_values") and str(state.mood or "").strip():
             lines.append(f"- 心情：{state.mood}")
         now = self._now()
         for slot, info in dict(getattr(state, "external_state", None) or {}).items():

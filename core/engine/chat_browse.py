@@ -182,9 +182,12 @@ class ChatBrowseMixin:
                 people = (reading_people(action["browse_rows"],
                     lambda uid: self.reading_person(source, uid))
                     if self.world.chat_browse.relationship_context and self.profiles.enabled() else [])
-            prompt = json.dumps({"persona": persona, "activity": action["desc"],
-                "place": self._node_name(state.node_id), "mood": state.mood, "energy": state.energy,
-                "source_session": source, "people": people, "messages": action["browse_rows"]}, ensure_ascii=False)
+            prompt_data = {"persona": persona, "activity": action["desc"],
+                "place": self._node_name(state.node_id),
+                "source_session": source, "people": people, "messages": action["browse_rows"]}
+            if self.feature_enabled("state_values"):
+                prompt_data.update(mood=state.mood, energy=state.energy)
+            prompt = json.dumps(prompt_data, ensure_ascii=False)
         # Outside the state lock: ordinary chat and the basic clock keep working.
         try:
             with model_context("chat_browse", "日常翻阅近期消息，只产生内心感受", snapshot["browse_session"]):
@@ -278,7 +281,8 @@ class ChatBrowseMixin:
             self.dynamics._sync_emotions(state, now=now)
             scale = max(1, arousal_scale(state.affect) * valence_saturation(state.valence))
             self.dynamics.apply_pulse(state, {"valence": max(-.02, min(.02, delta)) / scale}, now=now)
-            state.mood = self.dynamics.derive_mood(state)
+            if self.feature_enabled("state_values"):
+                state.mood = self.dynamics.derive_mood(state)
         reason = str(payload.get("reason") or "").strip()[:160]
         if self.world.chat_browse.remember_meaningful and payload.get("meaningful") is True and reason:
             self.memory.remember(session_id=sid, persona_id="", node_id=state.node_id,

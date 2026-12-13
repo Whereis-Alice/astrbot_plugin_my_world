@@ -933,7 +933,10 @@ class GenerationMixin:
             life_lines.append("整觉时间由独立自主作息决定，日程只安排生活活动，不安排固定入睡；留出休息空间。")
         if session_id:
             state = await self.load_state(session_id, cold_start=False)
-            life_lines.append(f"地点：{self.node_label(state.node_id)}；状态：{state.state}；精力：{state.energy:.2f}")
+            status = f"地点：{self.node_label(state.node_id)}；状态：{state.state}"
+            if self.feature_enabled("state_values"):
+                status += f"；精力：{state.energy:.2f}"
+            life_lines.append(status)
             life_lines.extend(self.prompts._event_line(event) for event in
                               (state.recent_events or [])[-8:] if isinstance(event, dict))
             from hashlib import sha256
@@ -1219,6 +1222,8 @@ class GenerationMixin:
     ) -> dict[str, float]:
         """手改她的数值（编辑器「实时状态」用）：只认已知字段，自动夹到 0~1，并记一条日志。"""
 
+        if not self.feature_enabled("state_values"):
+            return {}
         allowed = (
             "energy",
             "loneliness",

@@ -301,9 +301,8 @@ class EventsMixin:
         返回 True 表示这一次刚好掷出了新的一天（用来记一条日志）。
         """
 
-        if not bool(getattr(self.world.state_dynamics, "daily_mood_enabled", True)):
-            state.day_mood = ""
-            state.day_mood_day = ""
+        if (not self.feature_enabled("state_values")
+                or not bool(getattr(self.world.state_dynamics, "daily_mood_enabled", True))):
             return False
         day = self._today_key(now)
         if not day:
@@ -801,15 +800,18 @@ class EventsMixin:
 
         bits = [
             f"地点：{node.name if node else state.node_id or '未知'}",
-            f"心情：{state.mood}",
-            f"精力 {'不错' if state.energy > 0.6 else ('一般' if state.energy > 0.3 else '很低')}",
         ]
+        if self.feature_enabled("state_values"):
+            bits.extend([
+                f"心情：{state.mood}",
+                f"精力 {'不错' if state.energy > 0.6 else ('一般' if state.energy > 0.3 else '很低')}",
+            ])
         current = state.current_action or {}
         if current:
             desc = str(current.get("desc") or current.get("type") or "")
             if desc:
                 bits.append(f"正在做：{desc}")
-        if state.storm:
+        if self.feature_enabled("state_values") and state.storm:
             bits.append("有点上头")
         return "；".join(bits)
 
@@ -1490,7 +1492,8 @@ class EventsMixin:
                     now=now,
                     cause=f"刚才那件事（{package.title}）",
                 )
-                state.mood = self.dynamics.derive_mood(state)
+                if self.feature_enabled("state_values"):
+                    state.mood = self.dynamics.derive_mood(state)
         if settlement.outcome:
             keep = max(1, int(getattr(config, "event_digest_lines", 12) or 12))
             self._append_event_digest(state, [f"{package.title}：{settlement.outcome}"], keep=keep)

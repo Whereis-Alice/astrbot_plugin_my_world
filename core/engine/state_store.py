@@ -245,6 +245,8 @@ class StateStoreMixin:
     async def _record_history(self, state: WorldState, node: NodeDef | None) -> None:
         """每个 tick 记一帧数值快照，顺手做数量裁剪。"""
 
+        if not self.feature_enabled("state_values"):
+            return
         try:
             await self.db.call(
                 "add_state_history",
@@ -271,6 +273,9 @@ class StateStoreMixin:
     async def state_history(self, session_id: str, *, hours: int = 24) -> dict[str, Any]:
         """取最近一段数值历史，并算出「她这段时间过得怎么样」的三个指标。"""
 
+        if not self.feature_enabled("state_values"):
+            return {"session_id": session_id, "hours": int(hours), "points": [],
+                    "metrics": {"swing_per_hour": 0.0, "peak_arousal": 0.0, "low_minutes": 0.0}}
         span = max(1, int(hours)) * 3600
         since = self._now() - span
         rows = await self.db.call(
@@ -326,7 +331,7 @@ class StateStoreMixin:
         """
 
         configured = int(self.world.limits.max_messages_per_say or 3)
-        if not bool(getattr(self.world, "style_injection", True)):
+        if not self.feature_enabled("state_values") or not bool(getattr(self.world, "style_injection", True)):
             limit = max(1, configured)
             if remember:
                 state.last_style_cell = ""

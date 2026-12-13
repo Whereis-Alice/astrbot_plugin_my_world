@@ -656,7 +656,7 @@ class BackgroundMixin:
                 # Home costs keep their online order before recovery effects.
                 if not away and stay_up_costs:
                     penalty = self._stay_up_penalty(state, at=first)
-                    if penalty > 1.0:
+                    if penalty > 1.0 and self.feature_enabled("state_values"):
                         extra = (float(self.world.state_dynamics.energy_decay_per_min)
                                  * (penalty - 1.0) * ((last - first) / 60.0))
                         state.energy = max(0.0, float(state.energy) - max(0.0, extra))

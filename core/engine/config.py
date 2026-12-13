@@ -147,6 +147,7 @@ class ConfigMixin:
         # 免得每个调用点都要把 now / hour 传一遍。
         dynamics = StateDynamics(
             world.state_dynamics,
+            enabled=self.feature_enabled("state_values"),
             now_provider=self._now,
             hour_provider=lambda: self.local_now().hour,
             datetime_provider=self.local_at,
@@ -183,6 +184,7 @@ class ConfigMixin:
         prompts = PromptBuilder(
             world, tick_seconds=self.tick_seconds, now_provider=self.local_now
         )
+        prompts.state_values_enabled = self.feature_enabled("state_values")
         consolidator.prompts = prompts
         consolidator.set_world(world)
         return dict(world=world, schedules=schedules, configured_world=configured_world,

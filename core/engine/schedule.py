@@ -488,7 +488,7 @@ class ScheduleMixin:
             schedule_id=str(schedule.id),
             when=f"{now.strftime('%Y-%m-%d %H:%M')}（{period_of(now.hour)}）",
             where=self.node_label(state.node_id),
-            state_hint=state.mood or "",
+            state_hint=state.mood or "" if self.feature_enabled("state_values") else "",
             chat_note=self.chat_note_for(state),
             persona=await self._persona_text(state.session_id),
             steps=steps,

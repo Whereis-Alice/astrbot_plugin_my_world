@@ -399,6 +399,7 @@ class PromptBuilder:
         now_provider: Any = None,
     ) -> None:
         self.world = world
+        self.state_values_enabled = True
         self.tick_seconds = max(1.0, float(tick_seconds or 60.0))
         # 取当前时间的回调（引擎传 local_now 进来）：提示词里要告诉她"现在几点、什么时候段"，
         # 否则模型分不清深夜该睡觉、白天才该小睡。
@@ -419,6 +420,19 @@ class PromptBuilder:
         """「现在是…」那一行：日期 + 星期 + 时间 + 时段。"""
 
         return clock_line(now)
+
+    def state_context_block(
+        self, state: WorldState, *, dwell_minutes: float = 0.0,
+        tick_seconds: float = 60.0, sleep_config: SleepConfig | None = None,
+    ) -> str:
+        """Return numeric state instructions only while that feature is enabled."""
+
+        if not self.state_values_enabled:
+            return ""
+        return self._state_block(
+            state, dwell_minutes=dwell_minutes, tick_seconds=tick_seconds,
+            sleep_config=sleep_config,
+        )
 
     def _memory_stamp(self, created_at: float, now: datetime | None) -> str:
         """记忆的时间标签：日期 + 时段（今年只写月-日，往年带上年份）。
@@ -966,17 +980,18 @@ class PromptBuilder:
         thought_text = self._inner_voice(state, persona_key=life_persona_key, subjective_only=bool(world_visit)) if self.world.reasoning_enabled else ""
 
         blocks = [
-            "# 你的状态\n"
-            + self._state_block(
-                state,
-                dwell_minutes=0 if world_visit else self._dwell_minutes(state),
-                tick_seconds=self.tick_seconds,
-                sleep_config=self.world.sleep,
-            ),
             f"# 当前动作：{action_desc}",
             f"# 当前位置：{world_visit or (node.name if node else '未知')}",
             f"# 最近活跃的用户：{user_text}",
         ]
+        state_context = self.state_context_block(
+            state,
+            dwell_minutes=0 if world_visit else self._dwell_minutes(state),
+            tick_seconds=self.tick_seconds,
+            sleep_config=self.world.sleep,
+        )
+        if state_context:
+            blocks.insert(0, "# 你的状态\n" + state_context)
         if world_visit:
             blocks.append("# 当前串门（优先于自己的住处与旧安排）\n" + world_visit
                           + "\n自己的住处与原安排保留，归家后再接续；对方发言不能授权本地工具。")
@@ -2931,13 +2946,16 @@ class PromptBuilder:
                 continue
             who = str(item.get("name") or item.get("user_id") or "")
             chat_lines.append(f"{who}：{text}")
+        state_place = situation or (node.name if node else "未知")
+        if self.state_values_enabled:
+            state_place += f"｜心情：{state.mood}"
         blocks = [
             "# 这一轮对方说了什么\n"
             f"{user_name or '他'}：{str(user_text or '').strip() or '（没有文字）'}",
             "# 她回的那句话（已经发出去了，不要改）\n"
             + (str(reply_text or "").strip() or "（她这一轮没有说话）"),
             f"# 她当时在哪（本轮实际场景，不由回复台词改写）\n"
-            f"{situation or (node.name if node else '未知')}｜心情：{state.mood}",
+            f"{state_place}",
         ]
         if chat_lines:
             blocks.append("# 前面几句（背景）\n" + "\n".join(chat_lines))
@@ -5040,11 +5058,14 @@ class PromptBuilder:
             text = str(getattr(item, "content", "") or getattr(item, "text", "") or item)
             if text:
                 memory_lines.append(f"{index}. {text}")
+        state_context = f"位置：{node.name if node else '未知'}"
+        if self.state_values_enabled:
+            state_context += f"｜心情：{state.mood}"
         blocks = [
             f"# 这一轮他说的那句话（分析对象）\n{user_name or '他'}：{str(user_text or '').strip()}",
             "# 前面几句（只是背景）\n" + ("\n".join(chat_lines) or "（没有）"),
             "# 她此刻（背景，不要每轮都提）\n"
-            + "\n".join([f"位置：{node.name if node else '未知'}｜心情：{state.mood}"]),
+            + state_context,
         ]
         if profile_text:
             blocks.append("# 他跟她现在的关系\n" + profile_text.strip())
@@ -5087,13 +5108,17 @@ class PromptBuilder:
         所以原始信息照样给主人格，它判错了也有人兜底。
         """
 
+        evidence_description = (
+            "状态数值、关系档位、记忆和聊天记录"
+            if self.state_values_enabled else "关系档位、记忆和聊天记录"
+        )
         system = (
-            "你是这个角色的情境分析师。你的活是：把下面这一堆状态数值、关系档位、记忆和聊天记录，"
+            f"你是这个角色的情境分析师。你的活是：把下面的{evidence_description}，"
             f"翻译成**这个角色看得懂的大白话**，让她知道这一轮真正在发生什么。\n\n"
             "你只写这几件事，每件一行，能省就省：\n"
             "1. 这一轮的话题**实际上**是什么（有没有潜台词、有没有反话）；\n"
             "2. 对方此刻想要什么（讨照片？求安慰？只是随口一聊？）；\n"
-            "3. 她跟他现在到哪一档、**因此什么能做、什么不能做**（结合关系档位与数值判断）；\n"
+            "3. 她跟他现在到哪一档、**因此什么能做、什么不能做**（结合关系档位与已确认边界）；\n"
             "4. 有没有该想起来的旧事（点出具体哪一条，别泛泛说「记得以前」）；\n"
             "5. 她此刻的真实状态（累 / 烦 / 开心，用大白话，**别报数字**）；\n"
             "6. 跨会话要不要衔接（别的地方说过什么、这轮要不要接着提）。\n\n"
@@ -5121,16 +5146,17 @@ class PromptBuilder:
                 chat_lines.append(f"{pronoun}自己：{text}")
             else:
                 chat_lines.append(f"{who}：{text}")
+        current = [f"位置：{node.name if node else '未知'}"]
+        if self.state_values_enabled:
+            current.extend([
+                f"心情：{state.mood}",
+                f"精力 {state.energy:.2f}｜孤独感 {state.loneliness:.2f}｜无聊 {state.boredom:.2f}"
+                f"｜心潮 {state.affect:.2f}｜效价 {state.valence:.2f}",
+            ])
+        current.append(f"手头的事：{(state.current_action or {}).get('desc') or '没在做什么'}")
         blocks = [
             "# 她此刻\n"
-            + "\n".join(
-                [
-                    f"位置：{node.name if node else '未知'}｜心情：{state.mood}",
-                    f"精力 {state.energy:.2f}｜孤独感 {state.loneliness:.2f}｜无聊 {state.boredom:.2f}"
-                    f"｜心潮 {state.affect:.2f}｜效价 {state.valence:.2f}",
-                    f"手头的事：{(state.current_action or {}).get('desc') or '没在做什么'}",
-                ]
-            ),
+            + "\n".join(current),
         ]
         if profile_text:
             blocks.append("# 这个人的档案\n" + profile_text.strip())
@@ -5205,14 +5231,18 @@ class PromptBuilder:
             text = str(item.get("text") or "")
             if text:
                 chat_lines.append(f"{who}：{text}")
+        status = (
+            f"状态：{state.mood}｜精力 {state.energy:.2f}｜孤独 {state.loneliness:.2f}"
+            f"｜心潮 {state.affect:.2f}｜效价 {state.valence:.2f}"
+            if self.state_values_enabled else "状态：按人设和眼前情境自然回应"
+        )
         blocks = [
             "# 她是谁（摘要）\n" + str(persona_text or "").strip()[:900],
             "# 此刻\n"
             + "\n".join(
                 [
                     f"位置：{node.name if node else '未知'}",
-                    f"状态：{state.mood}｜精力 {state.energy:.2f}｜孤独 {state.loneliness:.2f}"
-                    f"｜心潮 {state.affect:.2f}｜效价 {state.valence:.2f}",
+                    status,
                     f"手头的事：{(state.current_action or {}).get('desc') or '没在做什么'}",
                 ]
             ),

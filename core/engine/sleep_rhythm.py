@@ -177,12 +177,17 @@ class SleepRhythmMixin:
                         current = state.current_action or {}
                         context = {
                             "当地时间": self.local_now().isoformat(timespec="minutes"),
-                            "清醒小时": round(awake, 2), "精力": round(state.energy, 3),
-                            "困意": round(pressure, 3) if config.pressure_enabled else "未启用", "心情": state.mood,
+                            "清醒小时": round(awake, 2),
                             "正在做": str(current.get("desc") or current.get("type") or "自由活动"),
                             "最近睡眠": state.sleep_history[-4:],
                             "日程": schedules[:12], "上次决定": str(rhythm.get("reason") or ""),
                         }
+                        if self.feature_enabled("state_values"):
+                            context.update(
+                                精力=round(state.energy, 3),
+                                困意=round(pressure, 3) if config.pressure_enabled else "未启用",
+                                心情=state.mood,
+                            )
                         background = await self.task_background(state, task="sleep", query="作息 疲劳 未完事项 次日安排 休息")
                         persona = await self._persona_text(state.session_id)
                         persona_key = sha256(persona.encode("utf-8")).hexdigest()[:24]

@@ -219,7 +219,7 @@ class SearchMixin:
             where=(node.name or node.id) if node else "",
             state_hint=(
                 f"心情 {state.mood}，无聊 {state.boredom:.2f}，好奇心 {state.curiosity:.2f}"
-            ),
+            ) if self.feature_enabled("state_values") else "",
             chat_lines=chat_lines,
             persona_text=_clip_text(await self._persona_text(state.session_id), 400),
         )
@@ -1003,7 +1003,7 @@ class SearchMixin:
         结果就是冷却（45 分钟）一到又去查同一件事，看起来像"疯狂上网"。
         """
 
-        if definition is None:
+        if not self.feature_enabled("state_values") or definition is None:
             return 0.0
         if str(getattr(definition, "tool_flow", "simple")) != "search":
             return 0.0

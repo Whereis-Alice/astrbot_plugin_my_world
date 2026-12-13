@@ -71,6 +71,25 @@ class ObservatoryBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate("socialWrites"), [])
         self.assertEqual(self.errors, [])
 
+    def test_disabled_numeric_state_hides_values_and_skips_history_fetch(self):
+        self.page.evaluate("""() => {
+          numericState.state_values_enabled = false;
+          window.disabledHistoryReads = 0;
+          const read = AstrBotPluginPage.apiGet;
+          AstrBotPluginPage.apiGet = (endpoint, params) => {
+            if (endpoint === 'state/history') {
+              disabledHistoryReads++;
+              return Promise.resolve({points: [], metrics: {}});
+            }
+            return read(endpoint, params);
+          };
+          document.getElementById('status-session').dispatchEvent(new Event('change'));
+        }""")
+        expect(self.page.locator(".wellbeing-card")).to_be_hidden()
+        expect(self.page.locator(".history-card")).to_be_hidden()
+        self.assertEqual(self.page.evaluate("disabledHistoryReads"), 0)
+        self.assertEqual(self.errors, [])
+
     def test_running_details_are_keyboard_accessible_and_follow_current_snapshot(self):
         self.host.set_viewport_size({"width":1600,"height":1060})
         summary = self.page.locator(".world-details > summary")

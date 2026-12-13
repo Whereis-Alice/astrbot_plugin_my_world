@@ -14,12 +14,15 @@ FEATURE_DEFAULTS = dict.fromkeys(
     (
         "inner_thoughts", "contacts", "relationships", "world", "actions",
         "schedules", "events", "autonomous_life", "proactive_chat", "chat_browse",
-        "memory", "social_learning", "weather", "nickname_sync", "world_generation",
-        "world_visits", "profile_extraction",
+        "memory", "calendar_diary", "social_learning", "state_values", "weather",
+        "nickname_sync", "world_generation", "world_visits", "profile_extraction",
     ),
     True,
 )
-CORE_FEATURES = frozenset({"inner_thoughts", "contacts", "relationships"})
+FEATURE_DEFAULTS["state_values"] = False
+CORE_FEATURES = frozenset({
+    "inner_thoughts", "contacts", "relationships", "memory", "calendar_diary", "social_learning",
+})
 
 
 def config_group(key: str) -> str:
